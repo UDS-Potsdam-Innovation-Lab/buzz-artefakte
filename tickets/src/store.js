@@ -1,0 +1,127 @@
+// Tickets als NIP-AR-Kanal-Artefakte (kind 45010, type buzz.task).
+// Datenmodell wie Buzz' Tasks-Entwurf (block/buzz-app#3561, src/bundled/tasks/model.ts):
+// Tags: d (UUID), h (Kanal), type, title, op, prev, status, assignee (je Person),
+// creator (Unterzeichner der ersten Fassung, wird weitergetragen), via (Agent, nur Hinweis).
+// Inhalt: {"version":3,"description":"…","images":[]}.
+// Jede Fassung ist ein vollständiger Stand; der Relay lehnt eine Änderung mit
+// veraltetem prev ab, dann wird die eigene Änderung auf den neuen Stand gelegt.
+
+export const KIND = 45010;
+export const TYPE = "buzz.task";
+export const STATUSES = ["todo", "in_progress", "done", "cancelled"];
+export const STATUS_LABEL = { todo: "Offen", in_progress: "In Arbeit", done: "Erledigt", cancelled: "Abgebrochen" };
+export const MAX_ASSIGNEES = 4;
+const MAX_TITLE = 200;
+const MAX_CONTENT = 56_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const HEX64 = /^[0-9a-f]{64}$/;
+
+const tag = (e, n) => e?.tags?.find((t) => t[0] === n)?.[1];
+const tags = (e, n) => (e?.tags ?? []).filter((t) => t[0] === n).map((t) => t[1]);
+
+export function ticketOf(event) {
+  if (!event || event.kind !== KIND || tag(event, "type") !== TYPE) return null;
+  if (tag(event, "op") === "delete") return null;
+  const id = tag(event, "d"), channel = tag(event, "h");
+  if (!UUID.test(id ?? "") || !UUID.test(channel ?? "")) return null;
+  let content = {};
+  try { const c = JSON.parse(event.content || "{}"); if (c && typeof c === "object" && !Array.isArray(c)) content = c; } catch { return null; }
+  const creator = tag(event, "creator"), via = tag(event, "via");
+  return {
+    id, channel,
+    title: (tag(event, "title") ?? "").slice(0, MAX_TITLE),
+    description: typeof content.description === "string" ? content.description : "",
+    images: Array.isArray(content.images) ? content.images : [],
+    status: STATUSES.includes(tag(event, "status")) ? tag(event, "status") : "todo",
+    assignees: [...new Set(tags(event, "assignee").filter((p) => HEX64.test(p)))].slice(0, MAX_ASSIGNEES),
+    creator: HEX64.test(creator ?? "") ? creator : undefined,
+    via: HEX64.test(via ?? "") ? via : undefined,
+    revision: event.id, editor: event.pubkey, updatedAt: event.created_at,
+  };
+}
+
+function newest(events) {
+  const byD = new Map();
+  for (const e of events) {
+    const t = ticketOf(e);
+    if (t && (!byD.has(t.id) || byD.get(t.id).updatedAt <= t.updatedAt)) byD.set(t.id, t);
+  }
+  return [...byD.values()].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+}
+
+function checked(f) {
+  const title = String(f.title ?? "").trim().replace(/\s+/g, " ");
+  if (!title) throw new Error("Das Ticket braucht einen Titel.");
+  if (title.length > MAX_TITLE) throw new Error(`Titel höchstens ${MAX_TITLE} Zeichen.`);
+  if (!STATUSES.includes(f.status)) throw new Error("Unbekannter Status: " + f.status);
+  const assignees = [...new Set(f.assignees ?? [])];
+  if (!assignees.every((p) => HEX64.test(p))) throw new Error("Zuständige als Pubkeys (hex) angeben.");
+  if (assignees.length > MAX_ASSIGNEES) throw new Error(`Höchstens ${MAX_ASSIGNEES} Zuständige.`);
+  return { title, description: String(f.description ?? ""), status: f.status, images: f.images ?? [], assignees };
+}
+
+const isConflict = (e) => /conflict|prev|current revision|stale|outdated/i.test(String(e?.message ?? e));
+
+export function createStore(getSession) {
+  const session = () => {
+    const s = getSession();
+    if (!s?.snapshotRead) throw new Error("Nicht mit der Community verbunden.");
+    return s;
+  };
+  const read = (filters, signal) => session().snapshotRead(filters, signal ? { signal } : {});
+
+  async function publish(fields, target, signal) {
+    const s = session();
+    const writer = s.configArtifactWriter;
+    if (!writer) throw new Error("Speichern von Artefakten ist auf dieser Verbindung nicht möglich.");
+    const f = checked(fields);
+    const base = target.base;
+    const creator = base ? base.creator : s.viewer;
+    const via = base ? base.via : target.via;
+    const content = JSON.stringify({ version: 3, description: f.description, images: f.images });
+    if (content.length > MAX_CONTENT) throw new Error("Beschreibung zu lang zum Speichern.");
+    const ac = signal ?? AbortSignal.timeout(20_000);
+    const event = await writer.sign({
+      kind: KIND,
+      created_at: Math.floor(Date.now() / 1000),
+      content,
+      tags: [
+        ["ar", "1"], ["d", base?.id ?? target.id], ["h", base?.channel ?? target.channel], ["type", TYPE],
+        ["title", f.title], ["op", base ? "update" : "create"],
+        ...(base ? [["prev", base.revision]] : []),
+        ["status", f.status], ...f.assignees.map((p) => ["assignee", p]),
+        ...(creator ? [["creator", creator]] : []),
+        ...(via ? [["via", via]] : []),
+      ],
+    }, ac);
+    await writer.publish(event, ac);
+    return ticketOf(event);
+  }
+
+  async function list(channels, signal) {
+    if (!channels.length) return [];
+    return newest(await read([{ kinds: [KIND], "#h": channels, "#type": [TYPE], artifact: "current", limit: 500 }], signal));
+  }
+  async function get(channel, id, signal) {
+    return newest(await read([{ kinds: [KIND], "#h": [channel], "#d": [id], "#type": [TYPE], artifact: "current", limit: 2 }], signal))[0] ?? null;
+  }
+  async function create(channel, fields, signal, via) {
+    if (!UUID.test(channel)) throw new Error("Ungültige Kanal-ID.");
+    return publish({ status: "todo", assignees: [], description: "", ...fields }, { id: crypto.randomUUID(), channel, via }, signal);
+  }
+  // patch: nur die geänderten Felder; bei Konflikt auf den neuesten Stand legen.
+  async function update(ticket, patch, signal) {
+    let base = ticket;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await publish({ ...base, ...patch }, { base }, signal);
+      } catch (error) {
+        if (!isConflict(error) || attempt === 2) throw error;
+        const current = await get(base.channel, base.id, signal);
+        if (!current) throw new Error("Das Ticket wurde inzwischen entfernt.");
+        base = current;
+      }
+    }
+  }
+  return { list, get, create, update };
+}

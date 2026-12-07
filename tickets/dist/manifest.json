@@ -1,0 +1,6 @@
+{
+  "id": "uds.tickets",
+  "name": "Tickets",
+  "apiVersion": 1,
+  "description": "Kanban-Board pro Kanal auf Buzz-Tasks (NIP-AR, buzz.task): Menschen und Agents legen Tickets an, übernehmen und erledigen sie, Agents mit eigener Signatur."
+}

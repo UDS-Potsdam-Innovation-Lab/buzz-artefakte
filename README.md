@@ -7,8 +7,9 @@ Zugriff = Kanal-Mitgliedschaft: Wer im Kanal ist, sieht und bearbeitet sie, Mens
 |---|---|---|
 | `whiteboard/` | `uds.whiteboard` „Whiteboards“ | Excalidraw-Whiteboards, Agent-Werkzeuge `whiteboard_*` |
 | `sheets/` | `uds.sheets` „Tabellen“ | Tabellen mit Formeln, Agent-Werkzeuge `sheet_*` |
+| `tickets/` | `uds.tickets` „Tickets“ | Kanban-Board pro Kanal auf Buzz-Tasks (`buzz.task`), Agent-Werkzeuge `tickets_*` |
 
-Die gebauten Plugins liegen eingecheckt in `whiteboard/dist` und `sheets/dist`.
+Die gebauten Plugins liegen eingecheckt in `whiteboard/dist`, `sheets/dist` und `tickets/dist`.
 
 ## Installieren
 
@@ -18,9 +19,10 @@ Buzz Desktop → Settings → Plugins → Manage plugins → Add from Git, je Pl
 |---|---|---|
 | Whiteboards | `https://github.com/UDS-Potsdam-Innovation-Lab/buzz-artefakte` | `whiteboard/dist` |
 | Tabellen | `https://github.com/UDS-Potsdam-Innovation-Lab/buzz-artefakte` | `sheets/dist` |
+| Tickets | `https://github.com/UDS-Potsdam-Innovation-Lab/buzz-artefakte` | `tickets/dist` |
 
 Die Plugins brauchen keine Zugangsdaten und starten keine Programme. Danach erscheinen
-„Whiteboards“ und „Tabellen“ im App-Dock.
+„Whiteboards“, „Tabellen“ und „Tickets“ im App-Dock. Tickets gibt es zusätzlich im Kanal-Menü neben dem Chat.
 
 Plugins laufen in Buzz ohne Sandbox. Installiere sie nur aus diesem Repo.
 
@@ -29,6 +31,7 @@ Plugins laufen in Buzz ohne Sandbox. Installiere sie nur aus diesem Repo.
 ```sh
 cd whiteboard && npm ci && npm run build   # schreibt whiteboard/dist
 cd sheets && npm ci && npm run build       # schreibt sheets/dist
+cd tickets && npm ci && npm run build      # schreibt tickets/dist
 ```
 
 Nach Änderungen an `src/` den Build mit einchecken, sonst bekommen andere die alte Fassung.
