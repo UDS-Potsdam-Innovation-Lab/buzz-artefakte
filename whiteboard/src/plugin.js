@@ -1,5 +1,6 @@
 // UDS Whiteboard: Excalidraw-Whiteboards als Kanal-Artefakte (NIP-AR).
 import { createStore, mergeScenes } from "./store.js";
+import { buzzKit } from "../../shared/buzz-kit.js";
 
 export const inject = ["react", "pages", "panels", "agents", "relay"];
 
@@ -20,6 +21,7 @@ export function apply(ctx) {
   const store = createStore(() => ctx.relay.snapshot()?.session);
   const agentStore = (client) => createStore(() => (ctx.agents.relay?.(client?.key)?.snapshot() ?? ctx.relay.snapshot())?.session);
   const ui = ctx.reflect?.get?.("ui");
+  const kit = buzzKit(ctx);
   // Host-Bedienelemente (Buzz-Design); einfache Ersatzelemente für ältere Hosts.
   const Btn = (p) => ui?.Button
     ? h(ui.Button, p)
@@ -28,11 +30,6 @@ export function apply(ctx) {
     ? h(ui.Input, p)
     : h("input", { value: p.value, placeholder: p.placeholder, onChange: (e) => p.onValueChange?.(e.target.value), "aria-label": p["aria-label"] });
   const FieldBox = ({ label, children }) => ui?.Field ? h(ui.Field, { label }, children) : h("label", { style: { display: "grid", gap: "4px" } }, label, children);
-  const card = {
-    textAlign: "left", width: "100%", padding: "var(--space-3) var(--space-4)", display: "grid", gap: "2px",
-    background: "var(--surface-panel, transparent)", border: "1px solid var(--border-standard, rgba(127,127,127,.3))",
-    borderRadius: "var(--radius-card, 10px)", color: "inherit", cursor: "pointer", font: "inherit",
-  };
   const isDark = () => document.documentElement.classList.contains("dark") || matchMedia("(prefers-color-scheme: dark)").matches;
 
   // Bilder: Excalidraw-Dateien landen im Medienspeicher der Community
@@ -220,117 +217,16 @@ export function apply(ctx) {
     );
   }
 
-  // Kanäle wie die Buzz-Seitenleiste: Liste und Namen aus session.channels
-  // (ChannelSummary) und session.profiles; DMs heißen nach den Teilnehmern.
-  // Ältere Hosts: Rückfall auf die Relay-Mitgliederlisten.
-  async function hostChannels() {
-    const session = ctx.relay.snapshot()?.session;
-    const q = session?.channels;
-    if (!q?.list || !q.ensureList) return null;
-    q.ensureList();
-    let list = q.list();
-    for (let i = 0; i < 50 && list.status !== "ready" && list.status !== "error"; i++) {
-      await new Promise((r) => setTimeout(r, 100));
-      list = q.list();
-    }
-    const rows = (list.channels ?? []).filter((c) =>
-      !c.archived && !c.huddle && !c.pending && c.channelType !== "system" &&
-      (c.viewerMembership ? c.viewerMembership.joined : true) && !c.readOnly);
-    const people = [...new Set(rows.flatMap((c) => (c.channelType === "dm" ? c.participants ?? [] : [])))];
-    if (people.length && session.profiles?.ensure) {
-      try { await session.profiles.ensure(people); } catch { /* Namen optional */ }
-    }
-    const profiles = session.profiles?.snapshot?.() ?? new Map();
-    const personName = (pk) => profiles.get(pk)?.name || pk.slice(0, 8);
-    return rows.map((c) => {
-      const dm = c.channelType === "dm";
-      const name = dm ? (c.participants?.length ? c.participants.map(personName).join(", ") : "Notizen an mich") : c.name;
-      return { id: c.id, name, dm, solo: c.channelType === "solo" };
-    }).sort((a, b) => (a.dm - b.dm) || a.name.localeCompare(b.name, "de"));
-  }
-
-  function WhiteboardsPage() {
-    const [channels, setChannels] = React.useState([]);
-    const [channel, setChannel] = React.useState("");
-    const [boards, setBoards] = React.useState([]);
-    const [open, setOpen] = React.useState(null);
-    const [error, setError] = React.useState("");
-    const [busy, setBusy] = React.useState(false);
-
-    const load = React.useCallback(async () => {
-      setError("");
-      setBusy(true);
-      try {
-        const cs = (await hostChannels()) ?? (await store.myChannels()).filter((c) => !c.hidden || c.type === "dm");
-        setChannels(cs);
-        setBoards(await store.list(cs.map((c) => c.id)));
-      } catch (e) {
-        setError(String(e?.message ?? e));
-      } finally {
-        setBusy(false);
-      }
-    }, []);
-    React.useEffect(() => { void load(); }, [load]);
-
-    const [newTitle, setNewTitle] = React.useState("");
-    async function createBoard(event) {
-      event?.preventDefault?.();
-      setError("");
-      if (!channel) return setError("Bitte zuerst einen Kanal wählen.");
-      const title = newTitle.trim() || "Neues Whiteboard";
-      setBusy(true);
-      try {
-        const b = await store.create(channel, title);
-        setNewTitle("");
-        setOpen({ channel: b.channel, id: b.id });
-      } catch (e) {
-        setError(String(e?.message ?? e));
-      } finally {
-        setBusy(false);
-      }
-    }
-
-    if (open) return h(Board, { ...open, onBack: () => { setOpen(null); void load(); } });
-    const name = (id) => channels.find((c) => c.id === id)?.name ?? id.slice(0, 8);
-    const channelName = channel ? name(channel) : "";
-    // Kanalwahl: Host-Menü, sonst natives select.
-    const channelPicker = ui?.Menu
-      ? h(ui.Menu, {
-          label: channelName ? (channels.find((c) => c.id === channel)?.dm ? "" : "#") + channelName : "Kanal wählen",
-          disabled: !channels.length,
-          items: channels.map((c) => ({ label: (c.dm ? "" : "#") + c.name, onSelect: () => setChannel(c.id) })),
-        })
-      : h("select", { value: channel, onChange: (e) => setChannel(e.target.value), "aria-label": "Kanal" },
-          h("option", { value: "" }, "Kanal wählen …"),
-          ...channels.map((c) => h("option", { key: c.id, value: c.id }, "#" + c.name)));
-    return h("section", { style: { padding: "var(--space-panel-inset, 24px)", display: "grid", gap: "var(--space-4, 16px)", maxWidth: "760px" } },
-      h("div", { style: { display: "grid", gap: "var(--space-1, 4px)" } },
-        h("h1", { style: { margin: 0, fontSize: "var(--text-title, 24px)", lineHeight: "var(--text-title--line-height, 1.3)", fontWeight: "var(--text-title--font-weight, 600)" } }, "Whiteboards"),
-        h("p", { style: { margin: 0, color: "var(--text-secondary, inherit)" } }, "Whiteboards gehören zu einem Kanal. Wer im Kanal ist, kann sie sehen und bearbeiten, auch Agents."),
-      ),
-      h("form", { onSubmit: createBoard, style: { ...card, cursor: "default", gap: "var(--space-3, 12px)" } },
-        h("strong", null, "Neues Whiteboard"),
-        h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", flexWrap: "wrap", alignItems: "center" } },
-          h("span", { style: { color: "var(--text-secondary, inherit)" } }, "in"),
-          channelPicker,
-        ),
-        h(FieldBox, { label: "Titel" }, h(TextInput, { value: newTitle, placeholder: "Neues Whiteboard", onValueChange: setNewTitle, maxLength: 120 })),
-        h("div", null, h(Btn, { type: "submit", variant: "prominent", disabled: !channel, loading: busy }, "Anlegen")),
-      ),
-      error ? h("p", { role: "alert", style: { margin: 0, color: "var(--text-danger, #c00)" } }, error) : null,
-      h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
-        h("h2", { style: { margin: 0, fontSize: "var(--text-heading, 18px)", lineHeight: "var(--text-heading--line-height, 1.3)", fontWeight: "var(--text-heading--font-weight, 600)" } }, "Vorhandene Whiteboards"),
-        h(Btn, { variant: "ghost", size: "sm", onClick: load, loading: busy }, "Aktualisieren"),
-      ),
-      !busy && !boards.length ? h("p", { style: { margin: 0, color: "var(--text-secondary, inherit)" } }, "Noch keine Whiteboards.") : null,
-      h("div", { style: { display: "grid", gap: "var(--space-2, 8px)" } },
-        ...boards.map((b) => h("button", { key: b.id, type: "button", style: card, onClick: () => setOpen({ channel: b.channel, id: b.id }) },
-          h("strong", null, b.title),
-          h("span", { style: { color: "var(--text-secondary, inherit)", fontSize: "var(--text-body-sm, 13px)" } }, `${channels.find((c) => c.id === b.channel)?.dm ? "" : "#"}${name(b.channel)} · ${new Date(b.updatedAt * 1000).toLocaleString("de-DE")}`),
-        )),
-      ),
-    );
-  }
+  // Übersicht mit Kanal-Finder aus dem gemeinsamen Baustein (wie Tabellen).
+  const WhiteboardsPage = kit.ArtifactPage({
+    title: "Whiteboards",
+    intro: "Whiteboards gehören zu einem Kanal. Wer im Kanal ist, kann sie sehen und bearbeiten, auch Agents.",
+    noun: "Whiteboard",
+    placeholder: "Neues Whiteboard",
+    list: (ids) => store.list(ids),
+    create: (channel, title) => store.create(channel, title),
+    Open: (p) => h(Board, p),
+  });
 
   ctx.pages.register({ id: "main", title: "Whiteboards", primary: true, placement: "dock", icon: 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Cpath%20stroke%3D%22none%22%20d%3D%22M0%200h24v24H0z%22%20fill%3D%22none%22%20/%3E%20%3Cpath%20d%3D%22M8%2019h-3a2%202%200%200%201%20-2%20-2v-10a2%202%200%200%201%202%20-2h14a2%202%200%200%201%202%202v11a1%201%200%200%201%20-1%201%22%20/%3E%20%3Cpath%20d%3D%22M11%2017a1%201%200%200%201%201%20-1h4a1%201%200%200%201%201%201v1a1%201%200%200%201%20-1%201h-4a1%201%200%200%201%20-1%20-1l0%20-1%22%20/%3E%20%3C/svg%3E', component: WhiteboardsPage });
 

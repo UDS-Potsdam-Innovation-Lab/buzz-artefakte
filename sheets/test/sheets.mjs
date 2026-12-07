@@ -10,7 +10,7 @@ await p.goto("http://localhost:5199/?plugin=sheets" + (dark ? "&dark=1" : ""));
 await p.getByText("Noch nichts angelegt.").waitFor({ timeout: 30000 });
 await p.screenshot({ path: out + s + "1-leer.png" });
 await p.getByRole("button", { name: /Kanal wählen/ }).click();
-await p.getByRole("menuitem", { name: "#infra" }).click();
+await p.getByRole("option", { name: /^#infra/ }).click();
 await p.getByLabel("Titel").fill("Budget 2027");
 await p.getByRole("button", { name: "Anlegen" }).click();
 await p.locator(".jss_worksheet").first().waitFor({ timeout: 30000 });

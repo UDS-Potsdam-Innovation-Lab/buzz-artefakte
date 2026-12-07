@@ -29,6 +29,13 @@ const summaries = [
   { id: "44444444-4444-4444-8444-444444444444", name: "dm-1d7ca01b-0e843910", channelType: "dm", hidden: true, participants: [DMPK] },
   { id: "55555555-5555-4555-8555-555555555555", name: "agent-config-xyz", channelType: "system" },
   { id: "66666666-6666-4666-8666-666666666666", name: "alt", channelType: "stream", archived: true },
+  // Doppelte und gleichnamige Fälle, wie jan sie sah.
+  { id: "77777777-7777-4777-8777-777777777777", name: "ds-foundation", channelType: "stream", private: true, members: ["a","b","c","d","e"], lastActivityAt: Math.floor(Date.now()/1000) - 3600 },
+  { id: "77777777-7777-4777-8777-777777777777", name: "ds-foundation", channelType: "stream", private: true, members: ["a","b","c","d","e"] },
+  { id: "88888888-8888-4888-8888-888888888888", name: "ds-foundation", channelType: "solo", lastActivityAt: Math.floor(Date.now()/1000) - 86400 * 9 },
+  { id: "99999999-9999-4999-8999-999999999999", name: "ds-foundation-alt", channelType: "stream", archived: true },
+  { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name: "wird-geladen", channelType: "stream", metadataPending: true },
+  ...(params.get("many") ? Array.from({ length: 60 }, (_, i) => ({ id: `bbbbbbbb-bbbb-4bbb-8bbb-${String(i).padStart(12, "0")}`, name: `projekt-${["alpha","beta","gamma","delta","omega"][i % 5]}-${i}`, channelType: i % 7 ? "stream" : "forum", members: Array(3 + (i % 9)).fill("x"), lastActivityAt: Math.floor(Date.now()/1000) - i * 40000 })) : []),
 ];
 const session = {
   viewer: VIEWER, relayAuthor: RELAY,
@@ -63,10 +70,10 @@ const ctx: any = {
   reflect: { get: (k: string) => (k === "ui" ? pluginUi : undefined) },
   pages: { register: (p: any) => { Page = p.component; } },
   panels: { register() {}, requestOpen() { return false; } },
-  agents: { addTool() {}, addInstructions() {}, relay: () => null },
+  agents: { addTool(t: any) { ((window as any).__tools ??= {})[t.name] = t; }, addInstructions() {}, relay: () => null },
   relay: { snapshot: () => ({ session }) },
 };
-const mod = await import(/* @vite-ignore */ "/@fs" + import.meta.env.VITE_ARTEFAKTE_DIR + "/whiteboard/dist/plugin.js");
+const mod = await import(/* @vite-ignore */ params.get("plugin") === "sheets" ? "/@fs" + import.meta.env.VITE_ARTEFAKTE_DIR + "/sheets/dist/plugin.js" : "/@fs" + import.meta.env.VITE_ARTEFAKTE_DIR + "/whiteboard/dist/plugin.js");
 mod.apply(ctx);
 createRoot(document.getElementById("root")!).render(
   React.createElement("div", { style: { height: "100%", background: "var(--surface-base)", color: "var(--text-primary)", overflow: "auto" } }, React.createElement(Page)));
