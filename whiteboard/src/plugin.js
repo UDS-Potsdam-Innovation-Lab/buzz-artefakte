@@ -35,6 +35,56 @@ export function apply(ctx) {
   };
   const isDark = () => document.documentElement.classList.contains("dark") || matchMedia("(prefers-color-scheme: dark)").matches;
 
+  // Bilder: Excalidraw-Dateien landen im Medienspeicher der Community
+  // (derselbe Upload wie Chat-Anhänge); die Szene speichert nur Verweise.
+  const MAX_IMAGE = 10 * 1024 * 1024;
+  async function uploadFiles(channel, fresh, signal) {
+    const s = ctx.relay.snapshot()?.session;
+    if (!s?.attachments?.upload) throw new Error("Bilder hochladen ist auf dieser Verbindung nicht möglich.");
+    const refs = {};
+    for (const [id, f] of Object.entries(fresh)) {
+      const blob = await (await fetch(f.dataURL)).blob();
+      if (blob.size > MAX_IMAGE) throw new Error(`Bild zu groß (${Math.round(blob.size / 1048576)} MB, max. 10 MB).`);
+      const ext = (f.mimeType || blob.type || "image/png").split("/")[1]?.replace("svg+xml", "svg") || "png";
+      const file = new File([blob], `whiteboard-${id.slice(0, 8)}.${ext}`, { type: f.mimeType || blob.type });
+      const up = await s.attachments.upload(file, channel, signal);
+      refs[id] = { url: up.url, mimeType: file.type, sha256: up.sha256, created: f.created ?? Date.now() };
+    }
+    return refs;
+  }
+  function toDataURL(blob) {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+  }
+  async function viaImage(src, mimeType) {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = src;
+    await img.decode();
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth; c.height = img.naturalHeight;
+    c.getContext("2d").drawImage(img, 0, 0);
+    return c.toDataURL(mimeType === "image/jpeg" ? "image/jpeg" : "image/png");
+  }
+  async function loadFiles(channel, refs) {
+    const s = ctx.relay.snapshot()?.session;
+    const out = [];
+    for (const [id, ref] of Object.entries(refs ?? {})) {
+      const src = s?.media?.(ref.url, undefined, channel) ?? ref.url;
+      try {
+        let dataURL;
+        try { dataURL = await toDataURL(await (await fetch(src)).blob()); }
+        catch { dataURL = await viaImage(src, ref.mimeType); }
+        out.push({ id, mimeType: ref.mimeType, dataURL, created: ref.created ?? Date.now() });
+      } catch { /* Bild nicht ladbar: Excalidraw zeigt einen Platzhalter */ }
+    }
+    return out;
+  }
+
   // Ein Whiteboard: lädt, zeigt, speichert automatisch, holt fremde Änderungen.
   function Board({ channel, id, onBack }) {
     const box = React.useRef(null);
@@ -45,6 +95,8 @@ export function apply(ctx) {
       let handle = null;
       let board = null;
       let scene = null;
+      let fileRefs = {};
+      let freshFiles = {};
       let pending = null;
       let saving = false;
       let timer = 0;
@@ -54,9 +106,13 @@ export function apply(ctx) {
         if (!pending || saving || !board) return;
         saving = true;
         const mine = pending;
+        const freshNow = freshFiles;
         pending = null;
-        setStatus("Speichert …");
+        freshFiles = {};
+        setStatus(Object.keys(freshNow).length ? "Lädt Bild hoch …" : "Speichert …");
         try {
+          if (Object.keys(freshNow).length) fileRefs = { ...fileRefs, ...(await uploadFiles(channel, freshNow, ac.signal)) };
+          mine.files = { ...(mine.files ?? {}), ...fileRefs };
           const result = await store.save(board, mine, ac.signal);
           board = result.board;
           scene = result.scene;
@@ -65,6 +121,7 @@ export function apply(ctx) {
         } catch (e) {
           if (alive) setStatus("Fehler beim Speichern: " + (e?.message ?? e));
           pending = pending ?? mine;
+          freshFiles = { ...freshNow, ...freshFiles };
         } finally {
           saving = false;
           if (pending) schedule();
@@ -81,6 +138,7 @@ export function apply(ctx) {
           if (current && current.revision !== board.revision && !pending && !saving) {
             board = current;
             scene = mergeScenes(scene, current.scene);
+            fileRefs = { ...fileRefs, ...(current.scene.files ?? {}) };
             handle?.update(scene);
             setTitle(current.title);
           }
@@ -94,11 +152,18 @@ export function apply(ctx) {
           if (!current) { setStatus("Whiteboard nicht gefunden oder kein Zugriff."); return; }
           board = current;
           scene = current.scene;
+          fileRefs = { ...(current.scene.files ?? {}) };
           setTitle(current.title);
           handle = editor().mount(box.current, {
             scene,
             dark: isDark(),
-            onChange: (next) => { scene = next; pending = next; setStatus("Ungespeichert …"); schedule(); },
+            loadFiles: (refs) => loadFiles(channel, refs),
+            onChange: (next, fresh) => {
+              next.files = fileRefs;
+              scene = next; pending = next;
+              if (fresh && Object.keys(fresh).length) freshFiles = { ...freshFiles, ...fresh };
+              setStatus("Ungespeichert …"); schedule();
+            },
           });
           setStatus("Gespeichert");
         } catch (e) {
@@ -110,7 +175,13 @@ export function apply(ctx) {
         alive = false;
         clearInterval(pollTimer);
         clearTimeout(timer);
-        if (pending && board) void store.save(board, pending).catch(() => {});
+        if (pending && board && !saving) {
+          const last = pending, lastFresh = freshFiles, b = board;
+          void (async () => {
+            if (Object.keys(lastFresh).length) fileRefs = { ...fileRefs, ...(await uploadFiles(channel, lastFresh)) };
+            await store.save(b, { ...last, files: { ...(last.files ?? {}), ...fileRefs } });
+          })().catch(() => {});
+        }
         ac.abort();
         handle?.destroy();
       };
@@ -348,7 +419,7 @@ export function apply(ctx) {
       const b = await s.get(chan(args, context), need(args, "id"));
       if (!b) throw new Error("Whiteboard nicht gefunden oder kein Zugriff.");
       const added = editor().toElements(args.elements ?? []);
-      await s.save(b, { elements: [...b.scene.elements, ...added], appState: b.scene.appState ?? {} });
+      await s.save(b, { elements: [...b.scene.elements, ...added], appState: b.scene.appState ?? {}, files: b.scene.files ?? {} });
       return reply({ id: b.id, added: added.length });
     },
   });

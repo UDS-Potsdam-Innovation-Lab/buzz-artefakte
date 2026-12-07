@@ -167,5 +167,5 @@ export function mergeScenes(a, b) {
     const old = byId.get(el.id);
     if (!old || el.version > old.version || (el.version === old.version && el.versionNonce < old.versionNonce)) byId.set(el.id, el);
   }
-  return { elements: [...byId.values()], appState: { ...(a?.appState ?? {}), ...(b?.appState ?? {}) } };
+  return { elements: [...byId.values()], appState: { ...(a?.appState ?? {}), ...(b?.appState ?? {}) }, files: { ...(a?.files ?? {}), ...(b?.files ?? {}) } };
 }

@@ -23,27 +23,39 @@ function removeStyle() {
 }
 
 // mount(container, {scene, dark, onChange}) -> {update(scene), destroy()}
-export function mount(container, { scene, dark, onChange }) {
+export function mount(container, { scene, dark, onChange, loadFiles }) {
   addStyle();
   const root = createRoot(container);
   let api = null;
   let lastSig = "";
+  const loaded = new Set();
+  const known = new Set(Object.keys(scene?.files ?? {}));
+  async function load(refs) {
+    const missing = Object.entries(refs ?? {}).filter(([id]) => !loaded.has(id));
+    if (!missing.length || !loadFiles) return;
+    missing.forEach(([id]) => loaded.add(id));
+    const files = await loadFiles(Object.fromEntries(missing));
+    if (files.length) api?.addFiles(files);
+  }
   const sig = (elements) => elements.reduce((s, e) => s + e.id + ":" + e.version + ",", "");
 
   function Board() {
     return (
       <div style={{ position: "absolute", inset: 0 }}>
         <Excalidraw
-          excalidrawAPI={(a) => (api = a)}
+          excalidrawAPI={(a) => { api = a; void load(scene?.files); }}
           initialData={{ elements: restoreElements(scene?.elements ?? [], null), appState: { ...(scene?.appState ?? {}), collaborators: new Map() }, scrollToContent: true }}
           theme={dark ? "dark" : "light"}
           langCode="de-DE"
           UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
-          onChange={(elements, appState) => {
+          onChange={(elements, appState, files) => {
+            const fresh = {};
+            for (const [id, f] of Object.entries(files ?? {})) if (!known.has(id) && f?.dataURL) fresh[id] = f;
             const s = sig(elements);
-            if (s === lastSig) return;
+            if (s === lastSig && !Object.keys(fresh).length) return;
             lastSig = s;
-            onChange?.({ elements: elements.map((e) => ({ ...e })), appState: { viewBackgroundColor: appState.viewBackgroundColor } });
+            Object.keys(fresh).forEach((id) => { known.add(id); loaded.add(id); });
+            onChange?.({ elements: elements.map((e) => ({ ...e })), appState: { viewBackgroundColor: appState.viewBackgroundColor } }, fresh);
           }}
         />
       </div>
@@ -59,6 +71,8 @@ export function mount(container, { scene, dark, onChange }) {
       const els = restoreElements(next?.elements ?? [], null);
       lastSig = sig(els);
       api.updateScene({ elements: els, appState: next?.appState?.viewBackgroundColor ? { viewBackgroundColor: next.appState.viewBackgroundColor } : undefined });
+      Object.keys(next?.files ?? {}).forEach((id) => known.add(id));
+      void load(next?.files);
     },
     destroy() {
       root.unmount();

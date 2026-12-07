@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { pluginUi } from "../src/features/plugin-ui/service";
 
 const params = new URLSearchParams(location.search);
+delete (window as any).showOpenFilePicker;
 if (params.get("dark") === "1") document.documentElement.classList.add("dark");
 const VIEWER = "a".repeat(64), RELAY = "b".repeat(64);
 const CH = [["11111111-1111-4111-8111-111111111111", "infra"], ["22222222-2222-4222-8222-222222222222", "allgemein"], ["33333333-3333-4333-8333-333333333333", "whiteboards-test"]];
@@ -32,6 +33,14 @@ const summaries = [
 const session = {
   viewer: VIEWER, relayAuthor: RELAY,
   channels: params.get("legacy") ? undefined : { ensureList() {}, subscribeList() { return () => {}; }, list: () => ({ status: "ready", channels: summaries }) },
+  attachments: { async upload(file: File, channel: string) {
+    const url = "https://media.test/" + Math.random().toString(16).slice(2);
+    const data = await new Promise<string>((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result as string); fr.readAsDataURL(file); });
+    (window as any).__media = { ...((window as any).__media ?? {}), [url]: data };
+    (window as any).__uploads = ((window as any).__uploads ?? 0) + 1;
+    return { url, name: file.name, type: file.type, size: file.size, sha256: "x" };
+  } },
+  media: (url: string) => (window as any).__media?.[url],
   profiles: { ensure: async () => {}, snapshot: () => new Map([[DMPK, { name: "Lisa" }]]), subscribe: () => () => {} },
   async snapshotRead(filters: any[]) {
     await new Promise((r) => setTimeout(r, 150));

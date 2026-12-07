@@ -26,6 +26,14 @@ await p.getByText("Gespeichert").waitFor({ timeout: 10000 }).catch(() => {});
 await p.waitForTimeout(2500);
 const status = await p.locator("span").filter({ hasText: /Gespeichert|Speichert|Ungespeichert|Fehler/ }).first().textContent();
 await p.screenshot({ path: out + s + "5-gezeichnet.png" });
+// Bild einfügen
+await p.keyboard.press("Escape");
+const [chooser] = await Promise.all([p.waitForEvent("filechooser"), p.locator(".excalidraw").getByTitle(/Bild/).first().click()]);
+await chooser.setFiles(process.env.HOME + "/.buzz/.scratch/wbshots/testbild.png");
+await p.waitForTimeout(800);
+await p.mouse.click(800, 500);
+await p.waitForTimeout(4000);
+const uploads = await p.evaluate(() => window.__uploads ?? 0);
 const pub = await p.evaluate(() => window.__published);
 await p.getByRole("button", { name: "Vollbild", exact: true }).click();
 await p.waitForTimeout(1200);
@@ -38,8 +46,9 @@ await p.getByText("Architektur Relay").waitFor();
 await p.screenshot({ path: out + s + "6-liste.png" });
 // wieder öffnen: Rechteck noch da?
 await p.getByText("Architektur Relay").click();
-await p.locator(".excalidraw").waitFor(); await p.waitForTimeout(1500);
-const els = await p.evaluate(async () => { const e = window.__events.filter((x) => x.kind === 45010); return e.length; });
+await p.locator(".excalidraw").waitFor(); await p.waitForTimeout(3000);
+const imgOk = await p.evaluate(() => document.querySelectorAll(".excalidraw canvas").length);
+const els = await p.evaluate(async () => { const e = window.__events.filter((x) => x.kind === 45010); return e.map((x) => x.content.length).join("/"); });
 await p.screenshot({ path: out + s + "7-wieder-offen.png" });
-console.log(JSON.stringify({ fullOk, status, published: pub, artifactEvents: els, errors: errs.slice(0, 10) }));
+console.log(JSON.stringify({ uploads, imgOk, fullOk, status, published: pub, artifactEvents: els, errors: errs.slice(0, 10) }));
 await b.close();
