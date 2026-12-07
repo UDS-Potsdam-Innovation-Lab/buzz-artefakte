@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "build": "esbuild src/plugin.js --bundle --format=esm --outfile=dist/plugin.js --loader:.css=text --loader:.jsx=jsx --jsx=automatic --minify --conditions=production --define:process.env.NODE_ENV='\"production\"' --define:import.meta.env='{}' --log-level=warning"
+    "build": "node build.mjs"
   },
   "keywords": [],
   "author": "",
