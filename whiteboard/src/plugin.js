@@ -1,0 +1,277 @@
+// UDS Whiteboard: Excalidraw-Whiteboards als Kanal-Artefakte (NIP-AR).
+import { createStore, mergeScenes } from "./store.js";
+
+export const inject = ["react", "pages", "panels", "agents", "relay"];
+
+const TARGET = /^uds-whiteboard:([0-9a-f-]{36})\/([0-9a-f-]{36})$/;
+const targetOf = (channel, id) => `uds-whiteboard:${channel}/${id}`;
+
+let editorLib = null;
+function editor() {
+  // Excalidraw (eigenes React) erst bei Bedarf laden.
+  // eslint-disable-next-line no-undef
+  if (!editorLib) editorLib = require("./editor.jsx");
+  return editorLib;
+}
+
+export function apply(ctx) {
+  const React = ctx.react;
+  const h = React.createElement;
+  const store = createStore(() => ctx.relay.snapshot()?.session);
+  const agentStore = (client) => createStore(() => (ctx.agents.relay?.(client?.key)?.snapshot() ?? ctx.relay.snapshot())?.session);
+  const isDark = () => document.documentElement.classList.contains("dark") || matchMedia("(prefers-color-scheme: dark)").matches;
+
+  // Ein Whiteboard: lädt, zeigt, speichert automatisch, holt fremde Änderungen.
+  function Board({ channel, id, onBack }) {
+    const box = React.useRef(null);
+    const [status, setStatus] = React.useState("Lädt …");
+    const [title, setTitle] = React.useState("");
+    React.useEffect(() => {
+      let alive = true;
+      let handle = null;
+      let board = null;
+      let scene = null;
+      let pending = null;
+      let saving = false;
+      let timer = 0;
+      const ac = new AbortController();
+
+      async function flush() {
+        if (!pending || saving || !board) return;
+        saving = true;
+        const mine = pending;
+        pending = null;
+        setStatus("Speichert …");
+        try {
+          const result = await store.save(board, mine, ac.signal);
+          board = result.board;
+          scene = result.scene;
+          if (result.merged) handle?.update(scene);
+          if (alive) setStatus("Gespeichert");
+        } catch (e) {
+          if (alive) setStatus("Fehler beim Speichern: " + (e?.message ?? e));
+          pending = pending ?? mine;
+        } finally {
+          saving = false;
+          if (pending) schedule();
+        }
+      }
+      function schedule() {
+        clearTimeout(timer);
+        timer = setTimeout(flush, 1200);
+      }
+      async function poll() {
+        if (!alive || pending || saving || !board) return;
+        try {
+          const current = await store.get(channel, id, ac.signal);
+          if (current && current.revision !== board.revision && !pending && !saving) {
+            board = current;
+            scene = mergeScenes(scene, current.scene);
+            handle?.update(scene);
+            setTitle(current.title);
+          }
+        } catch { /* nächster Versuch */ }
+      }
+
+      (async () => {
+        try {
+          const current = await store.get(channel, id, ac.signal);
+          if (!alive) return;
+          if (!current) { setStatus("Whiteboard nicht gefunden oder kein Zugriff."); return; }
+          board = current;
+          scene = current.scene;
+          setTitle(current.title);
+          handle = editor().mount(box.current, {
+            scene,
+            dark: isDark(),
+            onChange: (next) => { scene = next; pending = next; setStatus("Ungespeichert …"); schedule(); },
+          });
+          setStatus("Gespeichert");
+        } catch (e) {
+          if (alive) setStatus("Fehler: " + (e?.message ?? e));
+        }
+      })();
+      const pollTimer = setInterval(poll, 5000);
+      return () => {
+        alive = false;
+        clearInterval(pollTimer);
+        clearTimeout(timer);
+        if (pending && board) void store.save(board, pending).catch(() => {});
+        ac.abort();
+        handle?.destroy();
+      };
+    }, [channel, id]);
+    return h("div", { style: { display: "flex", flexDirection: "column", height: "100%", minHeight: "70vh" } },
+      h("div", { style: { display: "flex", gap: "var(--space-2)", alignItems: "center", padding: "var(--space-2)" } },
+        onBack ? h("button", { type: "button", onClick: onBack }, "← Zurück") : null,
+        h("strong", null, title || "Whiteboard"),
+        h("span", { style: { marginLeft: "auto", opacity: 0.7 } }, status),
+      ),
+      h("div", { ref: box, style: { position: "relative", flex: 1, minHeight: "60vh" } }),
+    );
+  }
+
+  function WhiteboardsPage() {
+    const [channels, setChannels] = React.useState([]);
+    const [channel, setChannel] = React.useState("");
+    const [boards, setBoards] = React.useState([]);
+    const [open, setOpen] = React.useState(null);
+    const [error, setError] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+
+    const load = React.useCallback(async () => {
+      setError("");
+      setBusy(true);
+      try {
+        const cs = (await store.myChannels()).filter((c) => !c.hidden || c.type === "dm");
+        setChannels(cs);
+        setBoards(await store.list(cs.map((c) => c.id)));
+      } catch (e) {
+        setError(String(e?.message ?? e));
+      } finally {
+        setBusy(false);
+      }
+    }, []);
+    React.useEffect(() => { void load(); }, [load]);
+
+    async function createBoard() {
+      if (!channel) return setError("Bitte zuerst einen Kanal wählen.");
+      const title = prompt("Titel des Whiteboards", "Neues Whiteboard");
+      if (!title) return;
+      try {
+        const b = await store.create(channel, title.trim());
+        setOpen({ channel: b.channel, id: b.id });
+      } catch (e) {
+        setError(String(e?.message ?? e));
+      }
+    }
+
+    if (open) return h(Board, { ...open, onBack: () => { setOpen(null); void load(); } });
+    const name = (id) => channels.find((c) => c.id === id)?.name ?? id.slice(0, 8);
+    return h("section", { style: { padding: "var(--space-panel-inset)", display: "grid", gap: "var(--space-2)" } },
+      h("h1", null, "Whiteboards"),
+      h("p", null, "Whiteboards gehören zu einem Kanal: Wer im Kanal ist, kann sie sehen und bearbeiten, auch Agents."),
+      h("div", { style: { display: "flex", gap: "var(--space-2)", flexWrap: "wrap", alignItems: "center" } },
+        h("select", { value: channel, onChange: (e) => setChannel(e.target.value), "aria-label": "Kanal" },
+          h("option", { value: "" }, "Kanal wählen …"),
+          ...channels.map((c) => h("option", { key: c.id, value: c.id }, c.name)),
+        ),
+        h("button", { type: "button", onClick: createBoard }, "Neues Whiteboard"),
+        h("button", { type: "button", onClick: load, disabled: busy }, busy ? "Lädt …" : "Aktualisieren"),
+      ),
+      error ? h("p", { role: "alert" }, error) : null,
+      !busy && !boards.length ? h("p", null, "Noch keine Whiteboards.") : null,
+      ...boards.map((b) => h("button", {
+        key: b.id, type: "button", className: "ui-card",
+        style: { textAlign: "left", padding: "var(--space-2)", display: "grid", gap: "2px" },
+        onClick: () => setOpen({ channel: b.channel, id: b.id }),
+      },
+        h("strong", null, b.title),
+        h("span", { style: { opacity: 0.7 } }, `#${name(b.channel)} · ${new Date(b.updatedAt * 1000).toLocaleString("de-DE")}`),
+      )),
+    );
+  }
+
+  ctx.pages.register({ id: "main", title: "Whiteboards", primary: true, component: WhiteboardsPage });
+
+  ctx.panels.register({
+    id: "board",
+    title: "Whiteboard",
+    inline: false,
+    keepOpen: true,
+    matches: (target) => typeof target === "string" && TARGET.test(target),
+    component: ({ target }) => {
+      const [, channel, id] = TARGET.exec(target);
+      return h(Board, { channel, id });
+    },
+  });
+
+  // ---------- Agent-Werkzeuge ----------
+  const reply = (v) => JSON.stringify(v, null, 2);
+  const need = (args, k) => {
+    const v = args?.[k];
+    if (typeof v !== "string" || !v.trim()) throw new Error(`${k} fehlt`);
+    return v.trim();
+  };
+  const chan = (args, context) => {
+    const c = (typeof args?.channel === "string" && args.channel.trim()) || context?.channel;
+    if (!c) throw new Error("Kein Kanal: channel angeben oder in einer Unterhaltung aufrufen.");
+    return c;
+  };
+  const SKELETON = {
+    type: "array",
+    description: "Excalidraw-Skelett-Elemente, z. B. {type:'rectangle',x,y,width,height,label:{text}}, {type:'ellipse'|'diamond',…}, {type:'text',x,y,text}, {type:'arrow',x,y,width,height, start:{id}, end:{id}} oder Pfeile zwischen Elementen über start/end mit deren id. Optional: id, strokeColor, backgroundColor, fillStyle.",
+    items: { type: "object" },
+  };
+  const brief = (el) => ({
+    id: el.id, type: el.type, x: Math.round(el.x), y: Math.round(el.y),
+    width: Math.round(el.width), height: Math.round(el.height),
+    ...(el.text ? { text: el.text } : {}),
+    ...(el.containerId ? { in: el.containerId } : {}),
+    ...(el.startBinding ? { from: el.startBinding.elementId } : {}),
+    ...(el.endBinding ? { to: el.endBinding.elementId } : {}),
+  });
+
+  ctx.agents.addInstructions({
+    id: "usage",
+    text: "Whiteboards (Excalidraw) gehören zu einem Kanal. Werkzeuge whiteboard_*: anlegen, lesen, Elemente ergänzen, neben dem Chat öffnen. Nach dem Anlegen den Titel nennen und whiteboard_open aufrufen.",
+  });
+
+  ctx.agents.addTool({
+    name: "whiteboard_list",
+    description: "Whiteboards eines Kanals (Standard: diese Unterhaltung) mit id, Titel und Stand.",
+    inputSchema: { type: "object", properties: { channel: { type: "string" } }, additionalProperties: false },
+    async call(client, context, args) {
+      const boards = await agentStore(client).list([chan(args, context)]);
+      return reply(boards.map(({ id, channel, title, updatedAt }) => ({ id, channel, title, updated: new Date(updatedAt * 1000).toISOString() })));
+    },
+  });
+
+  ctx.agents.addTool({
+    name: "whiteboard_create",
+    description: "Neues Whiteboard in einem Kanal (Standard: diese Unterhaltung) anlegen, optional mit ersten Elementen.",
+    inputSchema: { type: "object", properties: { title: { type: "string" }, channel: { type: "string" }, elements: SKELETON }, required: ["title"], additionalProperties: false },
+    async call(client, context, args) {
+      const elements = Array.isArray(args.elements) && args.elements.length ? editor().toElements(args.elements) : [];
+      const b = await agentStore(client).create(chan(args, context), need(args, "title"), { elements, appState: {} });
+      return reply({ id: b.id, channel: b.channel, title: b.title, elements: elements.length });
+    },
+  });
+
+  ctx.agents.addTool({
+    name: "whiteboard_get",
+    description: "Inhalt eines Whiteboards lesen: Elemente kurz gefasst (Typ, Position, Größe, Text, Verbindungen).",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" } }, required: ["id"], additionalProperties: false },
+    async call(client, context, args) {
+      const b = await agentStore(client).get(chan(args, context), need(args, "id"));
+      if (!b) throw new Error("Whiteboard nicht gefunden oder kein Zugriff.");
+      const live = b.scene.elements.filter((e) => !e.isDeleted);
+      return reply({ id: b.id, title: b.title, elements: live.map(brief) });
+    },
+  });
+
+  ctx.agents.addTool({
+    name: "whiteboard_add",
+    description: "Elemente zu einem Whiteboard hinzufügen (bestehende bleiben). Positionen so wählen, dass nichts überlappt; vorher whiteboard_get lesen.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" }, elements: SKELETON }, required: ["id", "elements"], additionalProperties: false },
+    async call(client, context, args) {
+      const s = agentStore(client);
+      const b = await s.get(chan(args, context), need(args, "id"));
+      if (!b) throw new Error("Whiteboard nicht gefunden oder kein Zugriff.");
+      const added = editor().toElements(args.elements ?? []);
+      await s.save(b, { elements: [...b.scene.elements, ...added], appState: b.scene.appState ?? {} });
+      return reply({ id: b.id, added: added.length });
+    },
+  });
+
+  ctx.agents.addTool({
+    name: "whiteboard_open",
+    description: "Whiteboard neben dieser Unterhaltung öffnen, wenn der Besitzer sie gerade ansieht.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" } }, required: ["id"], additionalProperties: false },
+    async call(_client, context, args) {
+      if (!context?.channel) throw new Error("Keine Unterhaltung, neben der es aufgehen kann.");
+      const opened = ctx.panels.requestOpen({ target: targetOf(chan(args, context), need(args, "id")), channelId: context.channel, ...(context.root ? { rootId: context.root } : {}) });
+      return opened ? "Neben der Unterhaltung geöffnet." : "Nicht geöffnet: Der Besitzer sieht diese Unterhaltung gerade nicht. Er findet das Whiteboard unter Whiteboards in der Leiste.";
+    },
+  });
+}

@@ -1,0 +1,6 @@
+{
+  "id": "uds.whiteboard",
+  "name": "Whiteboards",
+  "apiVersion": 1,
+  "description": "Excalidraw-Whiteboards in Kanälen, gespeichert als Kanal-Artefakte. Menschen und Agents zeichnen gemeinsam."
+}

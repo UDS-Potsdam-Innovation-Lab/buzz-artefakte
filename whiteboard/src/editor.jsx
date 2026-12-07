@@ -1,0 +1,73 @@
+// Eigener React-Baum für Excalidraw, unabhängig vom React der Buzz-App.
+// Wird erst beim ersten Öffnen geladen (lazy require im Plugin).
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { Excalidraw, convertToExcalidrawElements, restoreElements } from "@excalidraw/excalidraw";
+import css from "@excalidraw/excalidraw/index.css";
+
+let styleRefs = 0;
+let styleEl = null;
+function addStyle() {
+  if (styleRefs++ === 0) {
+    styleEl = document.createElement("style");
+    styleEl.dataset.plugin = "uds.whiteboard";
+    styleEl.textContent = css;
+    document.head.appendChild(styleEl);
+  }
+}
+function removeStyle() {
+  if (--styleRefs === 0 && styleEl) {
+    styleEl.remove();
+    styleEl = null;
+  }
+}
+
+// mount(container, {scene, dark, onChange}) -> {update(scene), destroy()}
+export function mount(container, { scene, dark, onChange }) {
+  addStyle();
+  const root = createRoot(container);
+  let api = null;
+  let lastSig = "";
+  const sig = (elements) => elements.reduce((s, e) => s + e.id + ":" + e.version + ",", "");
+
+  function Board() {
+    return (
+      <div style={{ position: "absolute", inset: 0 }}>
+        <Excalidraw
+          excalidrawAPI={(a) => (api = a)}
+          initialData={{ elements: restoreElements(scene?.elements ?? [], null), appState: { ...(scene?.appState ?? {}), collaborators: new Map() }, scrollToContent: true }}
+          theme={dark ? "dark" : "light"}
+          langCode="de-DE"
+          UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
+          onChange={(elements, appState) => {
+            const s = sig(elements);
+            if (s === lastSig) return;
+            lastSig = s;
+            onChange?.({ elements: elements.map((e) => ({ ...e })), appState: { viewBackgroundColor: appState.viewBackgroundColor } });
+          }}
+        />
+      </div>
+    );
+  }
+  lastSig = sig(scene?.elements ?? []);
+  root.render(<Board />);
+
+  return {
+    // Fremde Änderungen übernehmen, ohne eigene laufende Bearbeitung zu stören.
+    update(next) {
+      if (!api) return;
+      const els = restoreElements(next?.elements ?? [], null);
+      lastSig = sig(els);
+      api.updateScene({ elements: els, appState: next?.appState?.viewBackgroundColor ? { viewBackgroundColor: next.appState.viewBackgroundColor } : undefined });
+    },
+    destroy() {
+      root.unmount();
+      removeStyle();
+    },
+  };
+}
+
+// Für Agents: vereinfachte Element-Beschreibungen in echte Excalidraw-Elemente umwandeln.
+export function toElements(skeleton) {
+  return convertToExcalidrawElements(skeleton, { regenerateIds: false });
+}

@@ -1,0 +1,20 @@
+{
+  "name": "whiteboard",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "esbuild src/plugin.js --bundle --format=esm --outfile=dist/plugin.js --loader:.css=text --loader:.jsx=jsx --jsx=automatic --minify --conditions=production --define:process.env.NODE_ENV='\"production\"' --define:import.meta.env='{}' --log-level=warning"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  }
+}
