@@ -115,13 +115,37 @@ export function apply(ctx) {
         handle?.destroy();
       };
     }, [channel, id]);
-    return h("div", { style: { display: "flex", flexDirection: "column", height: "100%", minHeight: "70vh" } },
-      h("div", { style: { display: "flex", gap: "var(--space-2)", alignItems: "center", padding: "var(--space-2)" } },
-        onBack ? h(Btn, { variant: "ghost", size: "sm", onClick: onBack }, "← Zurück") : null,
+    // Vollbild: echtes Vollbild, wo Buzz es erlaubt; sonst füllt das Board das Buzz-Fenster.
+    const frame = React.useRef(null);
+    const [full, setFull] = React.useState(false);
+    React.useEffect(() => {
+      if (!full) return undefined;
+      const onKey = (e) => { if (e.key === "Escape" && !document.fullscreenElement && !box.current?.contains(e.target)) setFull(false); };
+      const onFs = () => { if (!document.fullscreenElement) setFull(false); };
+      document.addEventListener("keydown", onKey);
+      document.addEventListener("fullscreenchange", onFs);
+      return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("fullscreenchange", onFs); };
+    }, [full]);
+    function toggleFull() {
+      if (full) {
+        setFull(false);
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        return;
+      }
+      setFull(true);
+      void frame.current?.requestFullscreen?.().catch(() => { /* Rückfall: füllt das Fenster */ });
+    }
+    const frameStyle = full
+      ? { position: "fixed", inset: 0, zIndex: 2147483000, display: "flex", flexDirection: "column", background: "var(--surface-base, Canvas)", color: "var(--text-primary, CanvasText)" }
+      : { display: "flex", flexDirection: "column", height: "100%", minHeight: "70vh" };
+    return h("div", { ref: frame, style: frameStyle },
+      h("div", { style: { display: "flex", gap: "var(--space-2)", alignItems: "center", padding: "var(--space-2) var(--space-4, 16px)" } },
+        onBack && !full ? h(Btn, { variant: "ghost", size: "sm", onClick: onBack }, "← Zurück") : null,
         h("strong", null, title || "Whiteboard"),
-        h("span", { style: { marginLeft: "auto", opacity: 0.7 } }, status),
+        h("span", { style: { marginLeft: "auto", color: "var(--text-secondary, inherit)" } }, status),
+        h(Btn, { variant: "ghost", size: "sm", onClick: toggleFull, title: full ? "Vollbild beenden (Esc)" : "Vollbild" }, full ? "Vollbild beenden" : "Vollbild"),
       ),
-      h("div", { ref: box, style: { position: "relative", flex: 1, minHeight: "60vh" } }),
+      h("div", { ref: box, style: { position: "relative", flex: 1, minHeight: full ? 0 : "60vh" } }),
     );
   }
 
