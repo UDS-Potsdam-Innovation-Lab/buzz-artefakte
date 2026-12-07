@@ -1,0 +1,6 @@
+{
+  "id": "uds.sheets",
+  "name": "Tabellen",
+  "apiVersion": 1,
+  "description": "Tabellen mit Formeln als Kanal-Artefakte (NIP-AR): Wer im Kanal ist, kann sie sehen und bearbeiten, auch Agents."
+}

@@ -1,0 +1,12 @@
+{
+  "name": "uds-sheets",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "jspreadsheet-ce": "5.0.4",
+    "jsuites": "^5.13.5",
+    "@jspreadsheet/formula": "^2.0.2"
+  }
+}
