@@ -125,6 +125,35 @@ export function apply(ctx) {
     );
   }
 
+  // Kanäle wie die Buzz-Seitenleiste: Liste und Namen aus session.channels
+  // (ChannelSummary) und session.profiles; DMs heißen nach den Teilnehmern.
+  // Ältere Hosts: Rückfall auf die Relay-Mitgliederlisten.
+  async function hostChannels() {
+    const session = ctx.relay.snapshot()?.session;
+    const q = session?.channels;
+    if (!q?.list || !q.ensureList) return null;
+    q.ensureList();
+    let list = q.list();
+    for (let i = 0; i < 50 && list.status !== "ready" && list.status !== "error"; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      list = q.list();
+    }
+    const rows = (list.channels ?? []).filter((c) =>
+      !c.archived && !c.huddle && !c.pending && c.channelType !== "system" &&
+      (c.viewerMembership ? c.viewerMembership.joined : true) && !c.readOnly);
+    const people = [...new Set(rows.flatMap((c) => (c.channelType === "dm" ? c.participants ?? [] : [])))];
+    if (people.length && session.profiles?.ensure) {
+      try { await session.profiles.ensure(people); } catch { /* Namen optional */ }
+    }
+    const profiles = session.profiles?.snapshot?.() ?? new Map();
+    const personName = (pk) => profiles.get(pk)?.name || pk.slice(0, 8);
+    return rows.map((c) => {
+      const dm = c.channelType === "dm";
+      const name = dm ? (c.participants?.length ? c.participants.map(personName).join(", ") : "Notizen an mich") : c.name;
+      return { id: c.id, name, dm, solo: c.channelType === "solo" };
+    }).sort((a, b) => (a.dm - b.dm) || a.name.localeCompare(b.name, "de"));
+  }
+
   function WhiteboardsPage() {
     const [channels, setChannels] = React.useState([]);
     const [channel, setChannel] = React.useState("");
@@ -137,7 +166,7 @@ export function apply(ctx) {
       setError("");
       setBusy(true);
       try {
-        const cs = (await store.myChannels()).filter((c) => !c.hidden || c.type === "dm");
+        const cs = (await hostChannels()) ?? (await store.myChannels()).filter((c) => !c.hidden || c.type === "dm");
         setChannels(cs);
         setBoards(await store.list(cs.map((c) => c.id)));
       } catch (e) {
@@ -172,9 +201,9 @@ export function apply(ctx) {
     // Kanalwahl: Host-Menü, sonst natives select.
     const channelPicker = ui?.Menu
       ? h(ui.Menu, {
-          label: channelName ? "#" + channelName : "Kanal wählen",
+          label: channelName ? (channels.find((c) => c.id === channel)?.dm ? "" : "#") + channelName : "Kanal wählen",
           disabled: !channels.length,
-          items: channels.map((c) => ({ label: "#" + c.name, onSelect: () => setChannel(c.id) })),
+          items: channels.map((c) => ({ label: (c.dm ? "" : "#") + c.name, onSelect: () => setChannel(c.id) })),
         })
       : h("select", { value: channel, onChange: (e) => setChannel(e.target.value), "aria-label": "Kanal" },
           h("option", { value: "" }, "Kanal wählen …"),
@@ -202,7 +231,7 @@ export function apply(ctx) {
       h("div", { style: { display: "grid", gap: "var(--space-2, 8px)" } },
         ...boards.map((b) => h("button", { key: b.id, type: "button", style: card, onClick: () => setOpen({ channel: b.channel, id: b.id }) },
           h("strong", null, b.title),
-          h("span", { style: { color: "var(--text-secondary, inherit)", fontSize: "var(--text-body-sm, 13px)" } }, `#${name(b.channel)} · ${new Date(b.updatedAt * 1000).toLocaleString("de-DE")}`),
+          h("span", { style: { color: "var(--text-secondary, inherit)", fontSize: "var(--text-body-sm, 13px)" } }, `${channels.find((c) => c.id === b.channel)?.dm ? "" : "#"}${name(b.channel)} · ${new Date(b.updatedAt * 1000).toLocaleString("de-DE")}`),
         )),
       ),
     );

@@ -20,8 +20,19 @@ function match(e: any, f: any) {
   for (const k of Object.keys(f)) if (k.startsWith("#") && !tag(e, k.slice(1)).some((v: string) => f[k].includes(v))) return false;
   return true;
 }
+const DMPK = "c".repeat(64);
+const summaries = [
+  { id: CH[0][0], name: "infra", channelType: "stream" },
+  { id: CH[1][0], name: "allgemein", channelType: "stream" },
+  { id: CH[2][0], name: "whiteboards-test", channelType: "stream" },
+  { id: "44444444-4444-4444-8444-444444444444", name: "dm-1d7ca01b-0e843910", channelType: "dm", hidden: true, participants: [DMPK] },
+  { id: "55555555-5555-4555-8555-555555555555", name: "agent-config-xyz", channelType: "system" },
+  { id: "66666666-6666-4666-8666-666666666666", name: "alt", channelType: "stream", archived: true },
+];
 const session = {
   viewer: VIEWER, relayAuthor: RELAY,
+  channels: params.get("legacy") ? undefined : { ensureList() {}, subscribeList() { return () => {}; }, list: () => ({ status: "ready", channels: summaries }) },
+  profiles: { ensure: async () => {}, snapshot: () => new Map([[DMPK, { name: "Lisa" }]]), subscribe: () => () => {} },
   async snapshotRead(filters: any[]) {
     await new Promise((r) => setTimeout(r, 150));
     let out = events.filter((e) => filters.some((f) => match(e, f)));
