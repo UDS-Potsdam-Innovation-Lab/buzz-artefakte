@@ -97,8 +97,14 @@ export function createStore(getSession) {
     const members = await read([{ kinds: [39002], authors: [s.relayAuthor], "#p": [s.viewer], limit: 500 }], signal);
     const ids = [...new Set(members.map((e) => tag(e, "d")).filter(Boolean))];
     if (!ids.length) return [];
-    const meta = await read([{ kinds: [39000], authors: [s.relayAuthor], "#d": ids, limit: ids.length }], signal);
-    return meta
+    const meta = await read([{ kinds: [39000], authors: [s.relayAuthor], "#d": ids, limit: ids.length * 4 }], signal);
+    // Pro Kanal nur die neueste Metadaten-Version (Relay liefert ggf. mehrere).
+    const newest = new Map();
+    for (const e of meta) {
+      const d = tag(e, "d");
+      if (d && (!newest.has(d) || newest.get(d).created_at < e.created_at)) newest.set(d, e);
+    }
+    return [...newest.values()]
       .map((e) => ({ id: tag(e, "d"), name: tag(e, "name") || "(ohne Namen)", hidden: e.tags.some((t) => t[0] === "hidden"), type: tag(e, "t") }))
       .filter((c) => c.id)
       .sort((a, b) => a.name.localeCompare(b.name, "de"));
