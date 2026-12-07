@@ -66,7 +66,7 @@ const ctx: any = {
   agents: { addTool(t: any) { ((window as any).__tools ??= {})[t.name] = t; }, addInstructions() {}, relay: () => null },
   relay: { snapshot: () => ({ session }) },
 };
-const mod = await import(/* @vite-ignore */ params.get("plugin") === "sheets" ? "/@fs/home/uds2027/.buzz/REPOS/buzz-artefakte/sheets/dist/plugin.js" : "/@fs/home/uds2027/.buzz/REPOS/buzz-artefakte/whiteboard/dist/plugin.js");
+const mod = await import(/* @vite-ignore */ params.get("plugin") === "sheets" ? "/@fs" + import.meta.env.VITE_ARTEFAKTE_DIR + "/sheets/dist/plugin.js" : "/@fs" + import.meta.env.VITE_ARTEFAKTE_DIR + "/whiteboard/dist/plugin.js");
 mod.apply(ctx);
 createRoot(document.getElementById("root")!).render(
   React.createElement("div", { style: { height: "100%", background: "var(--surface-base)", color: "var(--text-primary)", overflow: "auto" } }, React.createElement(Page)));
