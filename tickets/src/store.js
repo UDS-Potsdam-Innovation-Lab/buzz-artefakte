@@ -12,6 +12,7 @@ export const STATUSES = ["todo", "in_progress", "done", "cancelled"];
 export const STATUS_LABEL = { todo: "Offen", in_progress: "In Arbeit", done: "Erledigt", cancelled: "Abgebrochen" };
 export const MAX_ASSIGNEES = 4;
 const MAX_TITLE = 200;
+const H_BATCH = 50;
 const MAX_CONTENT = 56_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -98,9 +99,24 @@ export function createStore(getSession) {
     return ticketOf(event);
   }
 
+  // Mehrere Kanäle: in Gruppen zu je 50 (Relay-Grenze max_h). Scheitert eine Gruppe
+  // (z. B. ein Kanal ohne Zugriff), werden ihre Kanäle einzeln gelesen und Fehler übergangen.
+  const query = (channels) => [{ kinds: [KIND], "#h": channels, "#type": [TYPE], artifact: "current", limit: 500 }];
   async function list(channels, signal) {
-    if (!channels.length) return [];
-    return newest(await read([{ kinds: [KIND], "#h": channels, "#type": [TYPE], artifact: "current", limit: 500 }], signal));
+    const ids = [...new Set(channels)].filter((c) => UUID.test(c));
+    if (!ids.length) return [];
+    if (ids.length === 1) return newest(await read(query(ids), signal));
+    const groups = [];
+    for (let i = 0; i < ids.length; i += H_BATCH) groups.push(ids.slice(i, i + H_BATCH));
+    const parts = await Promise.all(groups.map(async (g) => {
+      try { return await read(query(g), signal); } catch (error) {
+        if (signal?.aborted) throw error;
+        const one = await Promise.allSettled(g.map((c) => read(query([c]), signal)));
+        if (one.every((r) => r.status === "rejected")) throw one[0].reason;
+        return one.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+      }
+    }));
+    return newest(parts.flat());
   }
   async function get(channel, id, signal) {
     return newest(await read([{ kinds: [KIND], "#h": [channel], "#d": [id], "#type": [TYPE], artifact: "current", limit: 2 }], signal))[0] ?? null;

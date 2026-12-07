@@ -6,3 +6,6 @@ Ordner als `.tktest/` in den buzz-app-Worktree (Tag desktop-v1.0.11) kopieren,
 Der Lauf legt Tickets an, weist Mensch und Agent zu, verschiebt per Menü und Drag & Drop,
 ruft die Agent-Werkzeuge (signieren als Agent) auf und prüft Vollbild.
 Screenshots: `$SHOTS` (Standard `~/.buzz/OUTBOX`), Dateien `tickets_*.png`.
+
+`run-alle.mjs` prüft die Übersicht „Alle Kanäle“ (Standardwahl, Kanal-Chip auf jeder Karte,
+Anlegen nur mit gewähltem Kanal, „Nur meine“, `tickets_list` ohne Kanal). Screenshots `tickets_alle_*.png`.

@@ -24,7 +24,7 @@ function match(e: any, f: any) {
 const DMPK = "c".repeat(64), LISA = "d".repeat(64), AGENT = "e".repeat(64);
 const summaries = [
   { id: CH[0][0], name: "infra", channelType: "stream", members: [VIEWER, LISA, AGENT] },
-  { id: CH[1][0], name: "allgemein", channelType: "stream" },
+  { id: CH[1][0], name: "allgemein", channelType: "stream", members: [VIEWER, LISA] },
   { id: CH[2][0], name: "whiteboards-test", channelType: "stream" },
   { id: "44444444-4444-4444-8444-444444444444", name: "dm-1d7ca01b-0e843910", channelType: "dm", hidden: true, participants: [DMPK] },
   { id: "55555555-5555-4555-8555-555555555555", name: "agent-config-xyz", channelType: "system" },

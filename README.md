@@ -7,7 +7,7 @@ Zugriff = Kanal-Mitgliedschaft: Wer im Kanal ist, sieht und bearbeitet sie, Mens
 |---|---|---|
 | `whiteboard/` | `uds.whiteboard` „Whiteboards“ | Excalidraw-Whiteboards, Agent-Werkzeuge `whiteboard_*` |
 | `sheets/` | `uds.sheets` „Tabellen“ | Tabellen mit Formeln, Agent-Werkzeuge `sheet_*` |
-| `tickets/` | `uds.tickets` „Tickets“ | Kanban-Board pro Kanal auf Buzz-Tasks (`buzz.task`), Agent-Werkzeuge `tickets_*` |
+| `tickets/` | `uds.tickets` „Tickets“ | Kanban-Board pro Kanal und über alle Kanäle („Alle Kanäle“) auf Buzz-Tasks (`buzz.task`), Agent-Werkzeuge `tickets_*` |
 
 Die gebauten Plugins liegen eingecheckt in `whiteboard/dist`, `sheets/dist` und `tickets/dist`.
 

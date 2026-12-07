@@ -68,7 +68,7 @@ export function buzzKit(ctx) {
     for (const c of out) c.twin = count.get(key(c)) > 1;
     return out.sort((a, b) => (a.dm - b.dm) || a.name.localeCompare(b.name, "de"));
   }
-  const label = (c) => (c ? (c.dm ? "" : "#") + c.name : "");
+  const label = (c) => (c ? (c.dm || c.special ? "" : "#") + c.name : "");
   const TYPE = { stream: "Kanal", forum: "Forum", dm: "Direktnachricht", solo: "Solo-Chat" };
   function ago(sec) {
     if (!sec) return "";
@@ -78,7 +78,7 @@ export function buzzKit(ctx) {
     if (days < 30) return `vor ${days} Tagen aktiv`;
     return "aktiv " + new Date(sec * 1000).toLocaleDateString("de-DE");
   }
-  const hint = (c) => [TYPE[c.type] ?? c.type, c.private && !c.dm ? "privat" : "", c.parent ? "in #" + c.parent : "",
+  const hint = (c) => c.special ? c.hint ?? "" : [TYPE[c.type] ?? c.type, c.private && !c.dm ? "privat" : "", c.parent ? "in #" + c.parent : "",
     c.members && !c.dm ? `${c.members} Mitglieder` : "", ago(c.last), c.twin ? "ID " + c.id.slice(0, 8) : ""].filter(Boolean).join(" · ");
 
   // Kanal-Finder: Knopf öffnet einen Buzz-Dialog mit Suche und Sortierung.
@@ -92,7 +92,8 @@ export function buzzKit(ctx) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = chans
       .filter((c) => words.every((w) => (c.name + " " + hint(c)).toLowerCase().includes(w)))
-      .sort(sort === "recent" ? (a, b) => (b.last - a.last) || a.name.localeCompare(b.name, "de") : (a, b) => (a.dm - b.dm) || a.name.localeCompare(b.name, "de"));
+      .sort(sort === "recent" ? (a, b) => (b.last - a.last) || a.name.localeCompare(b.name, "de") : (a, b) => (a.dm - b.dm) || a.name.localeCompare(b.name, "de"))
+      .sort((a, b) => Boolean(b.special) - Boolean(a.special)); // Sondereinträge (z. B. „Alle Kanäle“) immer oben
     React.useEffect(() => { setActive(0); }, [query, sort, open]);
     const choose = (c) => { onChange(c.id); setOpen(false); setQuery(""); };
     const onKey = (e) => {
@@ -115,7 +116,7 @@ export function buzzKit(ctx) {
       h("div", { role: "listbox", "aria-label": "Kanäle", style: { display: "grid", gap: "2px", maxHeight: "min(52vh, 420px)", overflowY: "auto", margin: "0 calc(-1 * var(--space-2, 8px))", padding: "0 var(--space-2, 8px)" } },
         ...shown.map(row),
         shown.length ? null : h("p", { style: { margin: "var(--space-2, 8px) 0", ...muted } }, "Kein Kanal passt zur Suche.")),
-      h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } }, `${shown.length} von ${chans.length} Kanälen`));
+      h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } }, `${shown.filter((c) => !c.special).length} von ${chans.filter((c) => !c.special).length} Kanälen`));
     const button = h(Btn, { variant: "subtle", disabled: !chans.length, onClick: () => setOpen(true), "aria-label": "Kanal wählen" }, selected ? label(selected) : "Kanal wählen …");
     if (!ui?.Dialog) {
       return h("select", { value: value ?? "", onChange: (e) => onChange(e.target.value), "aria-label": "Kanal" },

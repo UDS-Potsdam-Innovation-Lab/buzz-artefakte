@@ -12,6 +12,8 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" view
 const ICON = "data:image/svg+xml," + encodeURIComponent(SVG);
 const COLUMNS = ["todo", "in_progress", "done"];
 const LAST = "uds.tickets.channel";
+const ALL = "*"; // Pseudo-Kanal „Alle Kanäle“
+const ALL_ENTRY = { id: ALL, special: true, name: "Alle Kanäle", hint: "Tickets aus allen deinen Kanälen", type: "all", dm: false, last: 0 };
 
 export function apply(ctx) {
   const React = ctx.react;
@@ -32,6 +34,8 @@ export function apply(ctx) {
     return keys.map((pk) => ({ pubkey: pk, name: prof.get(pk)?.name || pk.slice(0, 8), agent: Boolean(prof.get(pk)?.isAgent) }))
       .sort((a, b) => (a.agent - b.agent) || a.name.localeCompare(b.name, "de"));
   }
+  const profileOf = (pk) => session()?.profiles?.snapshot?.()?.get(pk);
+  const agentOf = (people, pk) => people.find((p) => p.pubkey === pk)?.agent ?? Boolean(profileOf(pk)?.isAgent);
   function nameOf(people, pk) {
     const p = people.find((x) => x.pubkey === pk);
     if (p) return p.name;
@@ -44,7 +48,9 @@ export function apply(ctx) {
   } }, agent ? "🤖 " + text : text);
 
   // ---------- Formular (Anlegen und Bearbeiten) ----------
-  function TicketDialog({ open, ticket, people, initialStatus, onClose, onSave, onCancelTicket }) {
+  function TicketDialog({ open, ticket, channel: fixed, channelChoices, initialStatus, onClose, onSave, onCancelTicket }) {
+    const [chan, setChan] = React.useState("");
+    const [people, setPeople] = React.useState([]);
     const [title, setTitle] = React.useState("");
     const [desc, setDesc] = React.useState("");
     const [status, setStatus] = React.useState("todo");
@@ -55,11 +61,19 @@ export function apply(ctx) {
       if (!open) return;
       setTitle(ticket?.title ?? ""); setDesc(ticket?.description ?? ""); setStatus(ticket?.status ?? initialStatus ?? "todo");
       setAssignees(ticket?.assignees ?? []); setError(""); setBusy(false);
+      setChan(ticket?.channel ?? (fixed && fixed !== ALL ? fixed : ""));
     }, [open, ticket?.revision]);
+    React.useEffect(() => {
+      if (!open || !chan) { setPeople([]); return; }
+      let live = true;
+      void members(chan).then((p) => { if (live) setPeople(p); }).catch(() => { if (live) setPeople([]); });
+      return () => { live = false; };
+    }, [open, chan]);
+    const pickChannel = (id) => { setChan(id); setAssignees([]); };
     const toggle = (pk) => setAssignees((a) => a.includes(pk) ? a.filter((x) => x !== pk) : a.length >= MAX_ASSIGNEES ? a : [...a, pk]);
     async function save() {
       setBusy(true); setError("");
-      try { await onSave({ title, description: desc, status, assignees }); onClose(); }
+      try { await onSave({ title, description: desc, status, assignees }, chan); onClose(); }
       catch (e) { setError(String(e?.message ?? e)); } finally { setBusy(false); }
     }
     const statusMenu = ui?.Menu
@@ -74,7 +88,14 @@ export function apply(ctx) {
           background: on ? "var(--surface-accent-subtle, rgba(99,102,241,.16))" : "transparent" } },
         on ? "✓" : "", (p.agent ? "🤖 " : "") + p.name);
     };
+    const choosing = !ticket && channelChoices?.length;
+    const channelField = choosing ? h(FieldBox, { label: "Kanal" }, h("select", {
+      value: chan, onChange: (e) => pickChannel(e.target.value), "aria-label": "Kanal",
+      style: { width: "100%", boxSizing: "border-box", font: "inherit", color: "inherit", padding: "8px 10px",
+        background: "var(--surface-input, transparent)", border: "1px solid var(--border-standard, rgba(127,127,127,.3))", borderRadius: "var(--radius-control, 8px)" },
+    }, h("option", { value: "" }, "Kanal wählen …"), ...channelChoices.map((c) => h("option", { key: c.id, value: c.id }, kit.label(c))))) : null;
     const body = h("div", { style: { display: "grid", gap: "var(--space-3, 12px)" } },
+      channelField,
       h(FieldBox, { label: "Titel" }, h(TextInput, { value: title, onValueChange: setTitle, maxLength: 200, placeholder: "Was ist zu tun?", "aria-label": "Titel" })),
       h(FieldBox, { label: "Beschreibung" }, h("textarea", { value: desc, onChange: (e) => setDesc(e.target.value), rows: 5, "aria-label": "Beschreibung",
         placeholder: "Details, Links auf PR, Commit oder Datei …",
@@ -85,20 +106,26 @@ export function apply(ctx) {
         h("span", { style: muted }, `Zuständig (bis ${MAX_ASSIGNEES}, Menschen und Agents aus dem Kanal)`),
         people.length
           ? h("div", { role: "group", "aria-label": "Zuständig", style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, ...people.map(person))
-          : h("span", { style: muted }, "Mitgliederliste dieses Kanals ist nicht verfügbar.")),
+          : h("span", { style: muted }, chan ? "Mitgliederliste dieses Kanals ist nicht verfügbar." : "Erst den Kanal wählen.")),
       ticket ? h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } },
         `Angelegt von ${ticket.creator ? nameOf(people, ticket.creator) : "unbekannt"}${ticket.via ? " über " + nameOf(people, ticket.via) : ""} · zuletzt ${nameOf(people, ticket.editor)}, ${new Date(ticket.updatedAt * 1000).toLocaleString("de-DE")}`) : null,
       error ? h("p", { role: "alert", style: { margin: 0, color: "var(--text-danger, #c00)" } }, error) : null);
     const actions = h(React.Fragment, null,
       ticket && ticket.status !== "cancelled" && onCancelTicket ? h(Btn, { variant: "ghost", onClick: async () => { setBusy(true); try { await onCancelTicket(); onClose(); } catch (e) { setError(String(e?.message ?? e)); setBusy(false); } } }, "Ticket abbrechen") : null,
       h(Btn, { variant: "subtle", onClick: onClose }, "Schließen"),
-      h(Btn, { variant: "prominent", onClick: save, loading: busy, disabled: !title.trim() }, ticket ? "Speichern" : "Anlegen"));
+      h(Btn, { variant: "prominent", onClick: save, loading: busy, disabled: !title.trim() || !chan }, ticket ? "Speichern" : "Anlegen"));
     if (!ui?.Dialog) return open ? h("div", { role: "dialog", style: { ...kit.card, cursor: "default" } }, body, h("div", { style: { display: "flex", gap: 8 } }, actions)) : null;
     return h(ui.Dialog, { open, onOpenChange: (o) => { if (!o) onClose(); }, title: ticket ? "Ticket bearbeiten" : "Neues Ticket", actions }, body);
   }
 
   // ---------- Board ----------
-  function Board({ channel, toolbar }) {
+  // channel: Kanal-ID oder ALL; channels: alle wählbaren Kanäle ({id, name}) für ALL.
+  function Board({ channel, channels = [], toolbar }) {
+    const all = channel === ALL;
+    const scope = all ? channels.map((c) => c.id) : [channel];
+    const scopeKey = scope.join(",");
+    const chanName = (id) => { const c = channels.find((x) => x.id === id); return c ? kit.label(c) : "#" + id.slice(0, 8); };
+    const [, setNamesTick] = React.useState(0);
     const [tickets, setTickets] = React.useState([]);
     const [people, setPeople] = React.useState([]);
     const [status, setStatus] = React.useState("Lädt …");
@@ -113,18 +140,24 @@ export function apply(ctx) {
 
     const reload = React.useCallback(async (signal) => {
       try {
-        const list = await store.list([channel], signal);
+        if (!scope.length) { setTickets([]); setStatus(all ? "Keine Kanäle." : ""); return; }
+        const list = await store.list(scope, signal);
         setTickets(list); setStatus(""); setError("");
+        if (all) {
+          const keys = [...new Set(list.flatMap((t) => [...t.assignees, t.creator, t.editor]).filter(Boolean))];
+          const s = session();
+          if (keys.length && s?.profiles?.ensure) { try { await s.profiles.ensure(keys); setNamesTick((n) => n + 1); } catch { /* Namen optional */ } }
+        }
       } catch (e) { if (!signal?.aborted) setError(String(e?.message ?? e)); }
-    }, [channel]);
+    }, [channel, scopeKey]);
     React.useEffect(() => {
       const ac = new AbortController();
       setTickets([]); setStatus("Lädt …");
       void reload(ac.signal);
-      void members(channel).then(setPeople).catch(() => setPeople([]));
+      if (all) setPeople([]); else void members(channel).then(setPeople).catch(() => setPeople([]));
       const t = setInterval(() => { if (!document.hidden) void reload(ac.signal); }, 5000);
       return () => { ac.abort(); clearInterval(t); };
-    }, [channel, reload]);
+    }, [channel, scopeKey, reload]);
 
     const replace = (t) => setTickets((all) => [t, ...all.filter((x) => x.id !== t.id)]);
     async function run(fn) {
@@ -142,10 +175,12 @@ export function apply(ctx) {
       onDragStart: (e) => { e.dataTransfer.setData("text/x-ticket", t.id); e.dataTransfer.effectAllowed = "move"; },
       style: { ...kit.card, cursor: "grab", gap: "6px", padding: "var(--space-3, 12px)" },
     },
+      all ? h("span", { title: "Kanal", style: { alignSelf: "start", justifySelf: "start", width: "fit-content", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 6px", borderRadius: "var(--radius-control, 6px)", fontSize: "var(--text-body-sm, 12px)",
+        border: "1px solid var(--border-standard, rgba(127,127,127,.3))", color: "var(--text-secondary, inherit)" } }, chanName(t.channel)) : null,
       h("button", { type: "button", onClick: () => setEdit({ ticket: t }), style: { all: "unset", cursor: "pointer", fontWeight: 600, lineHeight: 1.35, overflowWrap: "anywhere" } }, t.title),
       t.description ? h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } }, t.description) : null,
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" } },
-        ...t.assignees.map((pk) => chip(nameOf(people, pk), people.find((p) => p.pubkey === pk)?.agent)),
+        ...t.assignees.map((pk) => chip(nameOf(people, pk), agentOf(people, pk))),
         h("span", { style: { marginLeft: "auto" } },
           ui?.Menu ? h(ui.Menu, { "aria-label": `Status von „${t.title}“ ändern`, align: "end",
             items: [...STATUSES.filter((s) => s !== t.status).map((s) => ({ label: "→ " + STATUS_LABEL[s], onSelect: () => move(t, s) })),
@@ -186,9 +221,9 @@ export function apply(ctx) {
       h("div", { style: { flex: 1, minHeight: 0, display: "flex", gap: "var(--space-3, 12px)", alignItems: "stretch", overflowX: "auto", padding: "0 var(--space-4, 16px) var(--space-4, 16px)" } },
         ...cols.map(column)),
       h(TicketDialog, {
-        open: Boolean(edit), ticket: edit?.ticket, initialStatus: edit?.status, people,
+        open: Boolean(edit), ticket: edit?.ticket, initialStatus: edit?.status, channel, channelChoices: all ? channels : null,
         onClose: () => setEdit(null),
-        onSave: (f) => edit?.ticket ? run(() => store.update(edit.ticket, f)) : run(() => store.create(channel, f)),
+        onSave: (f, ch) => edit?.ticket ? run(() => store.update(edit.ticket, f)) : run(() => store.create(ch, f)),
         onCancelTicket: edit?.ticket ? () => run(() => store.update(edit.ticket, { status: "cancelled" })) : undefined,
       }));
   }
@@ -196,27 +231,29 @@ export function apply(ctx) {
   // ---------- Seite im App-Dock ----------
   function Page() {
     const [chans, setChans] = React.useState([]);
-    const [channel, setChannel] = React.useState(() => { try { return localStorage.getItem(LAST) || ""; } catch { return ""; } });
+    const [channel, setChannel] = React.useState(() => { try { return localStorage.getItem(LAST) || ALL; } catch { return ALL; } });
     const [note, setNote] = React.useState("");
     const [error, setError] = React.useState("");
     React.useEffect(() => {
       kit.channels().then((cs) => setChans(cs.filter((c) => !c.dm))).catch((e) => setError(String(e?.message ?? e)));
     }, []);
-    React.useEffect(() => { if (chans.length && channel && !chans.some((c) => c.id === channel)) setChannel(""); }, [chans]);
+    React.useEffect(() => { if (chans.length && channel !== ALL && !chans.some((c) => c.id === channel)) setChannel(ALL); }, [chans]);
     const choose = (id) => { setChannel(id); setNote(""); try { localStorage.setItem(LAST, id); } catch { /* egal */ } };
     const beside = () => {
       const ok = ctx.panels.requestOpen({ target: targetOf(channel), channelId: channel });
       setNote(ok ? "Neben dem Chat geöffnet." : "Öffne zuerst den Kanal; dann über Kanal-Menü → Tickets neben dem Chat.");
     };
-    const picker = h(kit.ChannelPicker, { channels: chans, value: channel, onChange: choose });
+    const picker = h(kit.ChannelPicker, { channels: chans.length ? [ALL_ENTRY, ...chans] : [], value: channel, onChange: choose });
+    const all = channel === ALL;
     return h("div", { style: { display: "flex", flexDirection: "column", height: "100%" } },
       h("div", { style: { padding: "var(--space-panel-inset, 24px) var(--space-panel-inset, 24px) 0", display: "grid", gap: "var(--space-2, 8px)" } },
         h("h1", { style: { margin: 0, fontSize: "var(--text-title, 24px)", lineHeight: "var(--text-title--line-height, 1.3)", fontWeight: "var(--text-title--font-weight, 600)" } }, "Tickets"),
-        h("p", { style: { margin: 0, ...muted } }, "Tickets gehören zu einem Kanal. Wer im Kanal ist, sieht und bearbeitet sie, Menschen wie Agents. Ziehe Karten zwischen die Spalten oder nutze ihr Menü."),
+        h("p", { style: { margin: 0, ...muted } }, all ? "Alle Tickets aus deinen Kanälen. Jede Karte zeigt ihren Kanal; „Nur meine“ zeigt, was dir zugewiesen ist oder was du angelegt hast."
+          : "Tickets gehören zu einem Kanal. Wer im Kanal ist, sieht und bearbeitet sie, Menschen wie Agents. Ziehe Karten zwischen die Spalten oder nutze ihr Menü."),
         error ? h("p", { role: "alert", style: { margin: 0, color: "var(--text-danger, #c00)" } }, error) : null,
         note ? h("p", { role: "status", style: { margin: 0, ...muted } }, note) : null),
       channel
-        ? h("div", { style: { flex: 1, minHeight: 0 } }, h(Board, { key: channel, channel, toolbar: h(React.Fragment, null, picker, h(Btn, { variant: "ghost", size: "sm", onClick: beside, title: "Board neben dem Chat dieses Kanals öffnen" }, "Neben Chat")) }))
+        ? h("div", { style: { flex: 1, minHeight: 0 } }, h(Board, { key: channel, channel, channels: chans, toolbar: h(React.Fragment, null, picker, all ? null : h(Btn, { variant: "ghost", size: "sm", onClick: beside, title: "Board neben dem Chat dieses Kanals öffnen" }, "Neben Chat")) }))
         : h("div", { style: { padding: "var(--space-4, 16px) var(--space-panel-inset, 24px)", display: "flex", gap: "var(--space-2, 8px)", alignItems: "center" } }, h("span", { style: muted }, "Kanal:"), picker));
   }
   ctx.pages.register({ id: "main", title: "Tickets", primary: true, placement: "dock", icon: ICON, component: Page });
@@ -252,6 +289,23 @@ export function apply(ctx) {
     if (typeof v !== "string" || !v.trim()) throw new Error(`${k} fehlt`);
     return v.trim();
   };
+  // Kanäle, in denen der Agent Mitglied ist (Kanalliste seiner Sitzung, sonst die des Besitzers,
+  // gefiltert nach Mitgliederliste, wo bekannt). Ohne DMs, Systemkanäle und Archiv.
+  async function agentChannels(client) {
+    const own = agentSession(client), owner = session();
+    const me = own?.viewer;
+    for (const s of [own, owner]) {
+      const q = s?.channels;
+      if (!q?.list) continue;
+      q.ensureList?.();
+      let l = q.list();
+      for (let i = 0; i < 30 && l.status !== "ready" && l.status !== "error"; i++) { await new Promise((r) => setTimeout(r, 100)); l = q.list(); }
+      const rows = (l.channels ?? []).filter((c) => !c.archived && !c.huddle && c.channelType !== "system" && c.channelType !== "dm"
+        && (!c.members || !me || c.members.includes(me)));
+      if (rows.length) return [...new Map(rows.map((c) => [c.id, { id: c.id, name: c.name }])).values()];
+    }
+    return [];
+  }
   const view = (t) => ({ id: t.id, title: t.title, status: t.status, assignees: t.assignees, creator: t.creator, description: t.description, updated: new Date(t.updatedAt * 1000).toISOString() });
   const statusArg = { type: "string", enum: STATUSES, description: "todo (offen), in_progress, done, cancelled" };
   const hex = (list) => (list ?? []).map(String).map((p) => p.trim().toLowerCase());
@@ -263,13 +317,20 @@ export function apply(ctx) {
 
   ctx.agents.addTool({
     name: "tickets_list",
-    description: "Tickets eines Kanals (Standard: diese Unterhaltung). Optional status-Filter und assignee (Pubkey hex). Ohne status: alle außer cancelled.",
+    description: "Tickets auflisten. Ohne channel: alle Kanäle, in denen du Mitglied bist (Übersicht wie „Alle Tickets“); mit channel: nur dieser Kanal (\"here\" = diese Unterhaltung). Optional status-Filter und assignee (Pubkey hex oder \"me\"). Ohne status: alle außer cancelled.",
     inputSchema: { type: "object", properties: { channel: { type: "string" }, status: { type: "array", items: statusArg }, assignee: { type: "string" } }, additionalProperties: false },
     async call(client, context, args) {
-      const all = await agentStore(client).list([chan(args, context)], client?.signal);
+      const arg = typeof args?.channel === "string" ? args.channel.trim() : "";
+      const one = arg === "here" ? context?.channel : arg;
+      if (arg === "here" && !one) throw new Error("Keine Unterhaltung: channel angeben oder weglassen für alle Kanäle.");
+      const chans = one ? [{ id: one }] : await agentChannels(client);
+      const names = new Map(chans.map((c) => [c.id, c.name]));
+      const list = await agentStore(client).list(chans.map((c) => c.id), client?.signal);
       const want = args?.status?.length ? args.status : ["todo", "in_progress", "done"];
-      const who = args?.assignee?.trim().toLowerCase();
-      return reply(all.filter((t) => want.includes(t.status) && (!who || t.assignees.includes(who))).map(view));
+      let who = args?.assignee?.trim().toLowerCase();
+      if (who === "me") who = agentSession(client)?.viewer;
+      return reply(list.filter((t) => want.includes(t.status) && (!who || t.assignees.includes(who)))
+        .map((t) => ({ ...view(t), channel: t.channel, ...(names.get(t.channel) ? { channel_name: names.get(t.channel) } : {}) })));
     },
   });
 
@@ -291,7 +352,7 @@ export function apply(ctx) {
 
   ctx.agents.addTool({
     name: "tickets_update",
-    description: "Ändere ein Ticket: status, title, description, assignees (ersetzt die Liste) oder add_assignees/remove_assignees. Gleichzeitige Änderungen anderer bleiben erhalten.",
+    description: "Ändere ein Ticket (channel aus tickets_list; ohne channel wird gesucht): status, title, description, assignees (ersetzt die Liste) oder add_assignees/remove_assignees. Gleichzeitige Änderungen anderer bleiben erhalten.",
     inputSchema: {
       type: "object",
       properties: {
@@ -302,7 +363,10 @@ export function apply(ctx) {
     },
     async call(client, context, args) {
       const st = agentStore(client);
-      const t = await st.get(chan(args, context), need(args, "id"), client?.signal);
+      const id = need(args, "id");
+      const explicit = typeof args?.channel === "string" && args.channel.trim();
+      let t = explicit || context?.channel ? await st.get(chan(args, context), id, client?.signal) : null;
+      if (!t && !explicit) t = (await st.list((await agentChannels(client)).map((c) => c.id), client?.signal)).find((x) => x.id === id) ?? null;
       if (!t) throw new Error("Ticket nicht gefunden oder kein Zugriff.");
       const patch = {};
       if (args.status) patch.status = args.status;
