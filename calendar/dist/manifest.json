@@ -1,0 +1,6 @@
+{
+  "id": "uds.calendar",
+  "name": "Kalender",
+  "apiVersion": 1,
+  "description": "Termine pro Kanal nach NIP-52 (als NIP-AR-Artefakte): Monats- und Listenansicht, Termin-Karten mit Zusagen im Chat, .ics-Export und „In Outlook übernehmen“; Agents mit eigener Signatur."
+}
