@@ -203,12 +203,25 @@ export function buzzKit(ctx) {
   // Kapsel-Suchfeld wie in Docs.
   function Search({ value, onValueChange, placeholder = "Suchen", label: name = "Suchen", trailing }) {
     const ref = React.useRef(null);
-    return h("div", { className: "uds-search" },
+    return h("div", { className: "search-field uds-search", "data-buzz-ui": "", "data-variant": "capsule" },
       h(Svg, { name: "search" }),
       h("input", { ref, type: "search", value, placeholder, "aria-label": name, autoCorrect: "off", autoCapitalize: "none", spellCheck: false, onChange: (e) => onValueChange(e.target.value) }),
-      value || trailing ? h("span", { className: "uds-search-actions" },
+      value || trailing ? h("span", { className: "search-field-actions uds-search-actions" },
         value ? h(IconBtn, { icon: "x", label: name + " leeren", onClick: () => { onValueChange(""); ref.current?.focus(); } }) : null,
         trailing ?? null) : null);
+  }
+
+  // Host-Bausteine ohne eigene Regeln: Abzeichen, Zähler, Leer-Zustand.
+  const Badge = ({ children, title, tone }) => h("span", { className: "buzz-badge", "data-buzz-ui": "", "data-tone": tone, title }, children);
+  const CountBadge = ({ count, label: name }) => h("span", { className: "buzz-count-badge", "data-buzz-ui": "", "aria-label": name }, String(count));
+  function EmptyState({ icon, title, description, action, frame = "none" }) {
+    return h("div", { "data-buzz-ui": "", className: "buzz-empty-state", "data-frame": frame === "none" ? "none" : undefined },
+      h("div", { className: "buzz-empty-state-content" },
+        icon ? h("span", { className: "buzz-empty-state-icon", "aria-hidden": "true" }, typeof icon === "string" && icon.startsWith("data:") ? h(Icon, { src: icon, size: 32 }) : icon) : null,
+        h("div", { className: "buzz-empty-state-copy" },
+          h("h3", { className: "buzz-empty-state-title" }, title),
+          description ? h("p", { className: "buzz-empty-state-description" }, description) : null),
+        action ? h("div", { className: "buzz-empty-state-action" }, action) : null));
   }
 
   // Fläche der Seite (Host-Panel) und Kopfzeile (Host-PanelHeader).
@@ -322,7 +335,8 @@ export function buzzKit(ctx) {
               onOpen: () => setOpen({ channel: b.channel, id: b.id }),
             }))),
           !loading && query && !visible.length ? h("p", { role: "status", className: "text-body-sm text-subtle" }, `Keine passenden ${opts.plural ?? opts.title}.`) : null,
-          !loading && !query && !items.length && !error ? h("p", { className: "text-body-sm text-subtle" }, opts.intro) : null),
+          !loading && !query && !items.length && !error ? h(EmptyState, { icon: opts.icon, title: `Noch keine ${opts.plural ?? opts.title}`, description: opts.intro,
+            action: h(Btn, { variant: "prominent", size: "sm", onClick: () => setCreating(true) }, opts.placeholder) }) : null),
         h(CreateDialog, { open: creating, opts, chans, onClose: () => setCreating(false), onCreated: (it) => { setCreating(false); setOpen({ channel: it.channel, id: it.id }); } }));
     };
   }
@@ -356,5 +370,5 @@ export function buzzKit(ctx) {
   }
 
   // Tabler-Icon als data-URL (currentColor, Strich 2) wie die Buzz-Icons.
-  return { h, ui, Btn, TextInput, FieldBox, card, muted, channels, label, hint, when, ChannelList, ChannelPicker, useFullscreen, ArtifactPage, Panel, Plain, Header, Body, IconBtn, Icon, Svg, Search, Tile };
+  return { h, ui, Btn, TextInput, FieldBox, card, muted, channels, label, hint, when, ChannelList, ChannelPicker, useFullscreen, ArtifactPage, Panel, Plain, Header, Body, IconBtn, Icon, Svg, Search, Tile, Badge, CountBadge, EmptyState };
 }

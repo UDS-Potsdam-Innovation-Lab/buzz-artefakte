@@ -133,7 +133,7 @@ export function apply(ctx) {
     create: (channel, title) => store.create(channel, title),
     Open: Sheet,
   });
-  ctx.pages.register({ id: "main", title: "Tabellen", primary: true, placement: "dock", icon: ICON, component: Page });
+  ctx.pages.register({ id: "main", title: "Tabellen", primary: true, layout: "workspace", placement: "dock", icon: ICON, component: Page });
 
   ctx.panels.register({
     id: "sheet",

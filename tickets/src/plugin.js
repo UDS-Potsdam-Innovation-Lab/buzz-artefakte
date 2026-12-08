@@ -42,10 +42,7 @@ export function apply(ctx) {
     return session()?.profiles?.snapshot?.()?.get(pk)?.name || pk.slice(0, 8);
   }
 
-  const chip = (text, agent) => h("span", { key: text, style: {
-    display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 8px", borderRadius: "999px", fontSize: "var(--text-body-sm, 12px)",
-    background: agent ? "var(--surface-accent-subtle, rgba(99,102,241,.16))" : "var(--surface-hover, rgba(127,127,127,.14))",
-  } }, agent ? "🤖 " + text : text);
+  const chip = (text, agent) => h(kit.Badge, { key: text, title: agent ? "Agent" : "Mensch" }, agent ? "🤖 " + text : text);
 
   // ---------- Formular (Anlegen und Bearbeiten) ----------
   function TicketDialog({ open, ticket, channel: fixed, channelChoices, initialStatus, onClose, onSave, onCancelTicket }) {
@@ -175,8 +172,7 @@ export function apply(ctx) {
       onDragStart: (e) => { e.dataTransfer.setData("text/x-ticket", t.id); e.dataTransfer.effectAllowed = "move"; },
       style: { ...kit.card, cursor: "grab", gap: "6px", padding: "var(--space-3, 12px)" },
     },
-      all ? h("span", { title: "Kanal", style: { alignSelf: "start", justifySelf: "start", width: "fit-content", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 6px", borderRadius: "var(--radius-control, 6px)", fontSize: "var(--text-body-sm, 12px)",
-        border: "1px solid var(--border-standard, rgba(127,127,127,.3))", color: "var(--text-secondary, inherit)" } }, chanName(t.channel)) : null,
+      all ? h("span", { style: { justifySelf: "start", maxWidth: "100%", overflow: "hidden" } }, h(kit.Badge, { title: "Kanal" }, chanName(t.channel))) : null,
       h("button", { type: "button", onClick: () => setEdit({ ticket: t }), style: { all: "unset", cursor: "pointer", fontWeight: 600, lineHeight: 1.35, overflowWrap: "anywhere" } }, t.title),
       t.description ? h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } }, t.description) : null,
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" } },
@@ -198,7 +194,7 @@ export function apply(ctx) {
           outline: dragOver === s ? "2px dashed var(--border-focus, #6366f1)" : "none" },
       },
         h("div", { style: { display: "flex", alignItems: "center", gap: "6px", padding: "2px 4px" } },
-          h("strong", null, STATUS_LABEL[s]), h("span", { style: muted }, String(list.length)),
+          h("strong", { className: "text-label-sm" }, STATUS_LABEL[s]), h(kit.CountBadge, { count: list.length, label: `${list.length} Tickets` }),
           s !== "cancelled" ? h("span", { style: { marginLeft: "auto" } }, h(Btn, { variant: "ghost", size: "sm", onClick: () => setEdit({ status: s }), "aria-label": `Neues Ticket in ${STATUS_LABEL[s]}`, title: "Neues Ticket" }, "+")) : null),
         h("div", { role: "list", style: { display: "grid", gap: "var(--space-2, 8px)", alignContent: "start", overflowY: "auto", minHeight: "60px" } },
           ...list.map(card),
@@ -252,7 +248,7 @@ export function apply(ctx) {
       all ? null : h(Btn, { variant: "ghost", size: "sm", onClick: beside, title: "Board neben dem Chat dieses Kanals öffnen" }, "Neben Chat"));
     return h(Board, { key: channel, channel, channels: chans, page: true, toolbar, note: error || note });
   }
-  ctx.pages.register({ id: "main", title: "Tickets", primary: true, placement: "dock", icon: ICON, component: Page });
+  ctx.pages.register({ id: "main", title: "Tickets", primary: true, layout: "workspace", placement: "dock", icon: ICON, component: Page });
 
   // ---------- Board neben dem Chat (Kanal-Menü → Tickets, oder tickets_open) ----------
   ctx.panels.register({

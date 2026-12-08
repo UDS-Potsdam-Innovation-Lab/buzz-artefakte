@@ -207,7 +207,7 @@ export function apply(ctx) {
     Open: (p) => h(Board, p),
   });
 
-  ctx.pages.register({ id: "main", title: "Whiteboards", primary: true, placement: "dock", icon: ICON, component: WhiteboardsPage });
+  ctx.pages.register({ id: "main", title: "Whiteboards", primary: true, layout: "workspace", placement: "dock", icon: ICON, component: WhiteboardsPage });
 
   ctx.panels.register({
     id: "board",
