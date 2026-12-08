@@ -1,6 +1,6 @@
 // UDS Tickets: Kanban-Board pro Kanal auf Buzz-Tasks (NIP-AR, type buzz.task).
 // Menschen und Agents sind gleichwertig: Agents signieren mit ihrem eigenen Schlüssel.
-import { createStore, STATUSES, STATUS_LABEL, MAX_ASSIGNEES } from "./store.js";
+import { createStore, STATUSES, STATUS_LABEL, MAX_ASSIGNEES, shortId, findTicket } from "./store.js";
 import { buzzKit } from "../../shared/buzz-kit.js";
 
 export const inject = ["react", "pages", "panels", "agents", "relay"];
@@ -42,10 +42,33 @@ export function apply(ctx) {
     return session()?.profiles?.snapshot?.()?.get(pk)?.name || pk.slice(0, 8);
   }
 
+  // Untertickets: Kinder eines Tickets und alle Nachfahren (gegen Zyklen beim Umhängen).
+  const childrenOf = (list, id) => { const ch = list.find((x) => x.id === id)?.channel; return list.filter((t) => t.parent === id && t.channel === ch); };
+  function descendants(list, id) {
+    const out = new Set(), todo = [id];
+    while (todo.length) { const cur = todo.pop(); for (const c of list) if (c.parent === cur && !out.has(c.id)) { out.add(c.id); todo.push(c.id); } }
+    return out;
+  }
+  const progress = (kids) => { const live = kids.filter((k) => k.status !== "cancelled"); return { done: live.filter((k) => k.status === "done").length, all: live.length }; };
+
+  // Kurz-ID zum Referenzieren: Klick kopiert „#23df51“.
+  function IdChip({ ticket }) {
+    const [copied, setCopied] = React.useState(false);
+    const ref = "#" + shortId(ticket.id);
+    const copy = async (e) => {
+      e.stopPropagation();
+      try { await navigator.clipboard.writeText(ref); setCopied(true); setTimeout(() => setCopied(false), 1200); } catch { /* ohne Zwischenablage */ }
+    };
+    return h("button", { type: "button", onClick: copy, title: `ID ${ref} kopieren (volle ID ${ticket.id})`, "aria-label": `ID ${ref} kopieren`,
+      style: { all: "unset", cursor: "copy", fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: "var(--text-caption, 12px)",
+        color: "var(--text-metadata, var(--text-secondary))", padding: "0 2px", borderRadius: "4px" } }, copied ? "kopiert ✓" : ref);
+  }
+
   const chip = (text, agent) => h(kit.Badge, { key: text, title: agent ? "Agent" : "Mensch" }, agent ? "🤖 " + text : text);
 
   // ---------- Formular (Anlegen und Bearbeiten) ----------
-  function TicketDialog({ open, ticket, channel: fixed, channelChoices, initialStatus, onClose, onSave, onCancelTicket }) {
+  function TicketDialog({ open, ticket, channel: fixed, channelChoices, initialStatus, initialParent, tickets = [], onClose, onSave, onCancelTicket, onOpenTicket, onNewChild }) {
+    const [parent, setParent] = React.useState("");
     const [chan, setChan] = React.useState("");
     const [people, setPeople] = React.useState([]);
     const [title, setTitle] = React.useState("");
@@ -58,19 +81,21 @@ export function apply(ctx) {
       if (!open) return;
       setTitle(ticket?.title ?? ""); setDesc(ticket?.description ?? ""); setStatus(ticket?.status ?? initialStatus ?? "todo");
       setAssignees(ticket?.assignees ?? []); setError(""); setBusy(false);
-      setChan(ticket?.channel ?? (fixed && fixed !== ALL ? fixed : ""));
-    }, [open, ticket?.revision]);
+      const pre = initialParent ? tickets.find((t) => t.id === initialParent) : null;
+      setParent(ticket?.parent ?? pre?.id ?? "");
+      setChan(ticket?.channel ?? pre?.channel ?? (fixed && fixed !== ALL ? fixed : ""));
+    }, [open, ticket?.revision, initialParent]);
     React.useEffect(() => {
       if (!open || !chan) { setPeople([]); return; }
       let live = true;
       void members(chan).then((p) => { if (live) setPeople(p); }).catch(() => { if (live) setPeople([]); });
       return () => { live = false; };
     }, [open, chan]);
-    const pickChannel = (id) => { setChan(id); setAssignees([]); };
+    const pickChannel = (id) => { setChan(id); setAssignees([]); setParent(""); };
     const toggle = (pk) => setAssignees((a) => a.includes(pk) ? a.filter((x) => x !== pk) : a.length >= MAX_ASSIGNEES ? a : [...a, pk]);
     async function save() {
       setBusy(true); setError("");
-      try { await onSave({ title, description: desc, status, assignees }, chan); onClose(); }
+      try { await onSave({ title, description: desc, status, assignees, parent: parent || null }, chan); onClose(); }
       catch (e) { setError(String(e?.message ?? e)); } finally { setBusy(false); }
     }
     const statusMenu = ui?.Menu
@@ -85,7 +110,25 @@ export function apply(ctx) {
           background: on ? "var(--surface-accent-subtle, rgba(99,102,241,.16))" : "transparent" } },
         on ? "✓" : "", (p.agent ? "🤖 " : "") + p.name);
     };
-    const choosing = !ticket && channelChoices?.length;
+    const choosing = !ticket && channelChoices?.length && !initialParent;
+    const blocked = ticket ? descendants(tickets, ticket.id) : new Set();
+    const parents = tickets.filter((t) => t.channel === chan && t.id !== ticket?.id && !blocked.has(t.id) && (t.status !== "cancelled" || t.id === parent));
+    const kids = ticket ? childrenOf(tickets, ticket.id) : [];
+    const selectStyle = { width: "100%", boxSizing: "border-box", font: "inherit", color: "inherit", padding: "8px 10px",
+      background: "var(--surface-input, transparent)", border: "1px solid var(--border-standard, rgba(127,127,127,.3))", borderRadius: "var(--radius-control, 8px)" };
+    const parentField = chan ? h(FieldBox, { label: "Teil von (Elternticket)" }, h("select", {
+      value: parent, onChange: (e) => setParent(e.target.value), "aria-label": "Elternticket", style: selectStyle,
+    }, h("option", { value: "" }, "— kein Elternticket —"), ...parents.map((t) => h("option", { key: t.id, value: t.id }, `#${shortId(t.id)} ${t.title}`)))) : null;
+    const kidList = ticket ? h("div", { style: { display: "grid", gap: "6px" } },
+      h("div", { style: { display: "flex", alignItems: "center", gap: "6px" } },
+        h("span", { style: muted }, kids.length ? `Untertickets (${progress(kids).done}/${progress(kids).all} erledigt)` : "Untertickets"),
+        onNewChild ? h("span", { style: { marginLeft: "auto" } }, h(Btn, { variant: "ghost", size: "sm", onClick: () => onNewChild(ticket) }, "+ Unterticket")) : null),
+      kids.length ? h("ul", { "aria-label": "Untertickets", style: { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "4px" } },
+        ...kids.map((k) => h("li", { key: k.id, style: { display: "flex", gap: "8px", alignItems: "center" } },
+          h(kit.Badge, { title: "Status" }, STATUS_LABEL[k.status]),
+          h("button", { type: "button", onClick: () => onOpenTicket?.(k), style: { all: "unset", cursor: "pointer", overflowWrap: "anywhere", textDecoration: k.status === "done" || k.status === "cancelled" ? "line-through" : "none" } },
+            h("span", { style: { fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: "var(--text-caption, 12px)", color: "var(--text-metadata)" } }, "#" + shortId(k.id) + " "), k.title))))
+        : h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } }, "Keine. Große Tickets lassen sich hier in Schritte teilen.")) : null;
     const channelField = choosing ? h(FieldBox, { label: "Kanal" }, h("select", {
       value: chan, onChange: (e) => pickChannel(e.target.value), "aria-label": "Kanal",
       style: { width: "100%", boxSizing: "border-box", font: "inherit", color: "inherit", padding: "8px 10px",
@@ -94,17 +137,19 @@ export function apply(ctx) {
     const body = h("div", { style: { display: "grid", gap: "var(--space-3, 12px)" } },
       channelField,
       h(FieldBox, { label: "Titel" }, h(TextInput, { value: title, onValueChange: setTitle, maxLength: 200, placeholder: "Was ist zu tun?", "aria-label": "Titel" })),
-      h(FieldBox, { label: "Beschreibung" }, h("textarea", { value: desc, onChange: (e) => setDesc(e.target.value), rows: 5, "aria-label": "Beschreibung",
+      h(FieldBox, { label: "Beschreibung" }, h("textarea", { value: desc, onChange: (e) => setDesc(e.target.value), rows: 4, "aria-label": "Beschreibung",
         placeholder: "Details, Links auf PR, Commit oder Datei …",
         style: { width: "100%", boxSizing: "border-box", resize: "vertical", font: "inherit", color: "inherit", padding: "8px 10px",
           background: "var(--surface-input, transparent)", border: "1px solid var(--border-standard, rgba(127,127,127,.3))", borderRadius: "var(--radius-control, 8px)" } })),
+      parentField,
       h("div", { style: { display: "flex", alignItems: "center", gap: "var(--space-2, 8px)" } }, h("span", { style: muted }, "Status"), statusMenu),
+      kidList,
       h("div", { style: { display: "grid", gap: "6px" } },
         h("span", { style: muted }, `Zuständig (bis ${MAX_ASSIGNEES}, Menschen und Agents aus dem Kanal)`),
         people.length
           ? h("div", { role: "group", "aria-label": "Zuständig", style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, ...people.map(person))
           : h("span", { style: muted }, chan ? "Mitgliederliste dieses Kanals ist nicht verfügbar." : "Erst den Kanal wählen.")),
-      ticket ? h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } },
+      ticket ? h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)", display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" } }, h(IdChip, { ticket }),
         `Angelegt von ${ticket.creator ? nameOf(people, ticket.creator) : "unbekannt"}${ticket.via ? " über " + nameOf(people, ticket.via) : ""} · zuletzt ${nameOf(people, ticket.editor)}, ${new Date(ticket.updatedAt * 1000).toLocaleString("de-DE")}`) : null,
       error ? h("p", { role: "alert", style: { margin: 0, color: "var(--text-danger, #c00)" } }, error) : null);
     const actions = h(React.Fragment, null,
@@ -112,7 +157,7 @@ export function apply(ctx) {
       h(Btn, { variant: "subtle", onClick: onClose }, "Schließen"),
       h(Btn, { variant: "prominent", onClick: save, loading: busy, disabled: !title.trim() || !chan }, ticket ? "Speichern" : "Anlegen"));
     if (!ui?.Dialog) return open ? h("div", { role: "dialog", style: { ...kit.card, cursor: "default" } }, body, h("div", { style: { display: "flex", gap: 8 } }, actions)) : null;
-    return h(ui.Dialog, { open, onOpenChange: (o) => { if (!o) onClose(); }, title: ticket ? "Ticket bearbeiten" : "Neues Ticket", actions }, body);
+    return h(ui.Dialog, { open, onOpenChange: (o) => { if (!o) onClose(); }, title: ticket ? `Ticket #${shortId(ticket.id)} bearbeiten` : initialParent ? "Neues Unterticket" : "Neues Ticket", actions }, body);
   }
 
   // ---------- Board ----------
@@ -130,6 +175,7 @@ export function apply(ctx) {
     const [edit, setEdit] = React.useState(null); // {ticket} | {status} für neu
     const [showCancelled, setShowCancelled] = React.useState(false);
     const [onlyMine, setOnlyMine] = React.useState(false);
+    const [query, setQuery] = React.useState("");
     const [dragOver, setDragOver] = React.useState(null);
     const frame = React.useRef(null);
     const fs = kit.useFullscreen(frame, frame);
@@ -164,23 +210,38 @@ export function apply(ctx) {
     }
     const move = (t, s) => t.status === s ? undefined : run(() => store.update(t, { status: s })).catch(() => {});
 
-    const visible = tickets.filter((t) => !onlyMine || t.assignees.includes(viewer) || t.creator === viewer);
+    const q = query.trim().toLowerCase();
+    const idHit = q ? findTicket(tickets, q).ticket : null;
+    const matches = (t) => !q || t.id === idHit?.id || t.title.toLowerCase().includes(q) || t.parent === idHit?.id;
+    const visible = tickets.filter((t) => (!onlyMine || t.assignees.includes(viewer) || t.creator === viewer) && matches(t));
+    const byId = new Map(tickets.map((t) => [t.id, t]));
     const cols = showCancelled ? [...COLUMNS, "cancelled"] : COLUMNS;
 
-    const card = (t) => h("div", {
+    const card = (t) => {
+      const kids = childrenOf(tickets, t.id), pr = progress(kids);
+      const up = t.parent ? byId.get(t.parent) : null;
+      return h("div", {
       key: t.id, draggable: true, role: "listitem",
       onDragStart: (e) => { e.dataTransfer.setData("text/x-ticket", t.id); e.dataTransfer.effectAllowed = "move"; },
       style: { ...kit.card, cursor: "grab", gap: "6px", padding: "var(--space-3, 12px)" },
     },
-      all ? h("span", { style: { justifySelf: "start", maxWidth: "100%", overflow: "hidden" } }, h(kit.Badge, { title: "Kanal" }, chanName(t.channel))) : null,
+      h("div", { style: { display: "flex", alignItems: "center", gap: "6px", minWidth: 0 } },
+        h(IdChip, { ticket: t }),
+        all ? h("span", { style: { maxWidth: "100%", overflow: "hidden" } }, h(kit.Badge, { title: "Kanal" }, chanName(t.channel))) : null),
+      up ? h("button", { type: "button", onClick: () => setEdit({ ticket: up }), title: "Elternticket öffnen",
+        style: { all: "unset", cursor: "pointer", fontSize: "var(--text-caption, 12px)", color: "var(--text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+        `↳ Teil von #${shortId(up.id)} ${up.title}`) : null,
       h("button", { type: "button", onClick: () => setEdit({ ticket: t }), style: { all: "unset", cursor: "pointer", fontWeight: 600, lineHeight: 1.35, overflowWrap: "anywhere" } }, t.title),
       t.description ? h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" } }, t.description) : null,
       h("div", { style: { display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center" } },
+        pr.all ? h(kit.Badge, { key: "sub", title: `${pr.done} von ${pr.all} Untertickets erledigt`, tone: pr.done === pr.all ? "success" : undefined }, `☑ ${pr.done}/${pr.all}`) : null,
         ...t.assignees.map((pk) => chip(nameOf(people, pk), agentOf(people, pk))),
         h("span", { style: { marginLeft: "auto" } },
           ui?.Menu ? h(ui.Menu, { "aria-label": `Status von „${t.title}“ ändern`, align: "end",
             items: [...STATUSES.filter((s) => s !== t.status).map((s) => ({ label: "→ " + STATUS_LABEL[s], onSelect: () => move(t, s) })),
-              { label: "Bearbeiten …", onSelect: () => setEdit({ ticket: t }) }] }) : null)));
+              { label: "Bearbeiten …", onSelect: () => setEdit({ ticket: t }) },
+              ...(t.status !== "cancelled" ? [{ label: "Unterticket anlegen …", onSelect: () => setEdit({ status: "todo", parent: t.id }) }] : [])] }) : null)));
+    };
 
     const column = (s) => {
       const list = visible.filter((t) => t.status === s);
@@ -211,6 +272,7 @@ export function apply(ctx) {
       h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", alignItems: "center", flexWrap: "wrap", padding: "var(--space-3, 12px) var(--space-4, 16px)" } },
         toolbar ?? null,
         h(Btn, { variant: "prominent", size: "sm", onClick: () => setEdit({ status: "todo" }) }, "Neues Ticket"),
+        h("div", { style: { flex: "0 1 260px", minWidth: "160px" } }, h(kit.Search, { value: query, onValueChange: setQuery, placeholder: "Titel oder #ID", label: "Tickets suchen" })),
         sw("Nur meine", onlyMine, setOnlyMine),
         sw("Abgebrochene", showCancelled, setShowCancelled),
         headed ? null : h("span", { className: "text-caption", style: { marginLeft: "auto", color: "var(--text-metadata)" } }, status),
@@ -220,7 +282,9 @@ export function apply(ctx) {
       h("div", { style: { flex: 1, minHeight: page ? 0 : "320px", display: "flex", gap: "var(--space-3, 12px)", alignItems: "stretch", overflowX: "auto", padding: "0 var(--space-4, 16px) var(--space-4, 16px)" } },
         ...cols.map(column)),
       h(TicketDialog, {
-        open: Boolean(edit), ticket: edit?.ticket, initialStatus: edit?.status, channel, channelChoices: all ? channels : null,
+        open: Boolean(edit), ticket: edit?.ticket, initialStatus: edit?.status, initialParent: edit?.parent, tickets, channel, channelChoices: all ? channels : null,
+        onOpenTicket: (k) => setEdit({ ticket: k }),
+        onNewChild: (t) => setEdit({ status: "todo", parent: t.id }),
         onClose: () => setEdit(null),
         onSave: (f, ch) => edit?.ticket ? run(() => store.update(edit.ticket, f)) : run(() => store.create(ch, f)),
         onCancelTicket: edit?.ticket ? () => run(() => store.update(edit.ticket, { status: "cancelled" })) : undefined,
@@ -298,13 +362,34 @@ export function apply(ctx) {
     }
     return [];
   }
-  const view = (t) => ({ id: t.id, title: t.title, status: t.status, assignees: t.assignees, creator: t.creator, description: t.description, updated: new Date(t.updatedAt * 1000).toISOString() });
+  // Ticket per UUID, Kurz-ID (#23df51) oder Präfix finden: erst im genannten Kanal bzw. dieser Unterhaltung, dann in allen Kanälen des Agents.
+  async function resolve(client, context, args, ref) {
+    const st = agentStore(client);
+    const explicit = typeof args?.channel === "string" && args.channel.trim();
+    const scopes = [];
+    if (explicit || context?.channel) scopes.push(async () => st.list([chan(args, context)], client?.signal));
+    if (!explicit) scopes.push(async () => st.list((await agentChannels(client)).map((c) => c.id), client?.signal));
+    for (const scope of scopes) {
+      const list = await scope().catch(() => []);
+      const r = findTicket(list, ref);
+      if (r.error) throw new Error(r.error);
+      if (r.ticket) return { ticket: r.ticket, list };
+    }
+    throw new Error(`Ticket ${ref} nicht gefunden oder kein Zugriff.`);
+  }
+  const view = (t, list) => {
+    const kids = list ? childrenOf(list, t.id) : [];
+    return { id: t.id, short_id: "#" + shortId(t.id), title: t.title, status: t.status, assignees: t.assignees, creator: t.creator,
+      ...(t.parent ? { parent: t.parent, parent_short_id: "#" + shortId(t.parent) } : {}),
+      ...(kids.length ? { subtickets: kids.map((k) => ({ id: k.id, short_id: "#" + shortId(k.id), title: k.title, status: k.status })) } : {}),
+      description: t.description, updated: new Date(t.updatedAt * 1000).toISOString() };
+  };
   const statusArg = { type: "string", enum: STATUSES, description: "todo (offen), in_progress, done, cancelled" };
   const hex = (list) => (list ?? []).map(String).map((p) => p.trim().toLowerCase());
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: "Tickets (Kanban) gehören zu einem Kanal. Werkzeuge tickets_*: auflisten, anlegen, Status/Zuständige/Text ändern, Board neben dem Chat öffnen. Du signierst selbst; übernimm Tickets, an denen du arbeitest (assignees mit deinem Pubkey, Status in_progress), und setze done mit Beleg-Link in der Beschreibung.",
+    text: "Tickets (Kanban) gehören zu einem Kanal. Werkzeuge tickets_*: auflisten, anlegen, Status/Zuständige/Text ändern, Board neben dem Chat öffnen. Du signierst selbst; übernimm Tickets, an denen du arbeitest (assignees mit deinem Pubkey, Status in_progress), und setze done mit Beleg-Link in der Beschreibung. Jedes Ticket hat eine Kurz-ID (#23df51, short_id), mit der du es in Nachrichten nennst und in tickets_update ansprichst. Große Aufgaben teilst du in Untertickets (tickets_create mit parent).",
   });
 
   ctx.agents.addTool({
@@ -322,21 +407,22 @@ export function apply(ctx) {
       let who = args?.assignee?.trim().toLowerCase();
       if (who === "me") who = agentSession(client)?.viewer;
       return reply(list.filter((t) => want.includes(t.status) && (!who || t.assignees.includes(who)))
-        .map((t) => ({ ...view(t), channel: t.channel, ...(names.get(t.channel) ? { channel_name: names.get(t.channel) } : {}) })));
+        .map((t) => ({ ...view(t, list), channel: t.channel, ...(names.get(t.channel) ? { channel_name: names.get(t.channel) } : {}) })));
     },
   });
 
   ctx.agents.addTool({
     name: "tickets_create",
-    description: "Lege ein Ticket im Kanal an (Standard: diese Unterhaltung). assignees: Pubkeys (hex) von Kanal-Mitgliedern, Menschen oder Agents, höchstens 4.",
+    description: "Lege ein Ticket im Kanal an (Standard: diese Unterhaltung). assignees: Pubkeys (hex) von Kanal-Mitgliedern, Menschen oder Agents, höchstens 4. parent: ID oder Kurz-ID (#23df51) eines Tickets, macht das neue zum Unterticket (landet im Kanal des Elterntickets).",
     inputSchema: {
       type: "object",
-      properties: { title: { type: "string" }, description: { type: "string" }, status: statusArg, assignees: { type: "array", items: { type: "string" } }, channel: { type: "string" } },
+      properties: { title: { type: "string" }, description: { type: "string" }, status: statusArg, assignees: { type: "array", items: { type: "string" } }, channel: { type: "string" }, parent: { type: "string" } },
       required: ["title"], additionalProperties: false,
     },
     async call(client, context, args) {
-      const t = await agentStore(client).create(chan(args, context), {
-        title: need(args, "title"), description: args.description ?? "", status: args.status ?? "todo", assignees: hex(args.assignees),
+      const up = typeof args?.parent === "string" && args.parent.trim() ? (await resolve(client, context, args, args.parent.trim())).ticket : null;
+      const t = await agentStore(client).create(up ? up.channel : chan(args, context), {
+        title: need(args, "title"), description: args.description ?? "", status: args.status ?? "todo", assignees: hex(args.assignees), parent: up?.id,
       }, client?.signal);
       return reply({ ...view(t), channel: t.channel, target: targetOf(t.channel) });
     },
@@ -344,23 +430,31 @@ export function apply(ctx) {
 
   ctx.agents.addTool({
     name: "tickets_update",
-    description: "Ändere ein Ticket (channel aus tickets_list; ohne channel wird gesucht): status, title, description, assignees (ersetzt die Liste) oder add_assignees/remove_assignees. Gleichzeitige Änderungen anderer bleiben erhalten.",
+    description: "Ändere ein Ticket. id: volle ID oder Kurz-ID (#23df51). channel optional (sonst wird gesucht). Felder: status, title, description, assignees (ersetzt die Liste) oder add_assignees/remove_assignees, parent (ID/Kurz-ID des Elterntickets im selben Kanal; \"\" löst es). Gleichzeitige Änderungen anderer bleiben erhalten.",
     inputSchema: {
       type: "object",
       properties: {
         id: { type: "string" }, channel: { type: "string" }, status: statusArg, title: { type: "string" }, description: { type: "string" },
         assignees: { type: "array", items: { type: "string" } }, add_assignees: { type: "array", items: { type: "string" } }, remove_assignees: { type: "array", items: { type: "string" } },
+        parent: { type: "string" },
       },
       required: ["id"], additionalProperties: false,
     },
     async call(client, context, args) {
       const st = agentStore(client);
-      const id = need(args, "id");
-      const explicit = typeof args?.channel === "string" && args.channel.trim();
-      let t = explicit || context?.channel ? await st.get(chan(args, context), id, client?.signal) : null;
-      if (!t && !explicit) t = (await st.list((await agentChannels(client)).map((c) => c.id), client?.signal)).find((x) => x.id === id) ?? null;
-      if (!t) throw new Error("Ticket nicht gefunden oder kein Zugriff.");
+      const { ticket: t, list } = await resolve(client, context, args, need(args, "id"));
       const patch = {};
+      if (typeof args?.parent === "string") {
+        const ref = args.parent.trim();
+        if (!ref) patch.parent = null;
+        else {
+          const r = findTicket(list.filter((x) => x.channel === t.channel), ref);
+          if (r.error) throw new Error(r.error);
+          if (!r.ticket) throw new Error(`Elternticket ${ref} nicht im selben Kanal gefunden.`);
+          if (r.ticket.id === t.id || descendants(list, t.id).has(r.ticket.id)) throw new Error("Zyklus: Das Elternticket ist dieses Ticket oder eines seiner Untertickets.");
+          patch.parent = r.ticket.id;
+        }
+      }
       if (args.status) patch.status = args.status;
       if (typeof args.title === "string") patch.title = args.title;
       if (typeof args.description === "string") patch.description = args.description;
@@ -369,7 +463,7 @@ export function apply(ctx) {
         patch.assignees = [...new Set([...(args.assignees ? hex(args.assignees) : t.assignees), ...hex(args.add_assignees)])].filter((p) => !drop.has(p));
       }
       if (!Object.keys(patch).length) throw new Error("Nichts zu ändern angegeben.");
-      return reply(view(await st.update(t, patch, client?.signal)));
+      return reply(view(await st.update(t, patch, client?.signal), list));
     },
   });
 

@@ -1,7 +1,11 @@
 // Tickets als NIP-AR-Kanal-Artefakte (kind 45010, type buzz.task).
 // Datenmodell wie Buzz' Tasks-Entwurf (block/buzz-app#3561, src/bundled/tasks/model.ts):
 // Tags: d (UUID), h (Kanal), type, title, op, prev, status, assignee (je Person),
-// creator (Unterzeichner der ersten Fassung, wird weitergetragen), via (Agent, nur Hinweis).
+// creator (Unterzeichner der ersten Fassung, wird weitergetragen), via (Agent, nur Hinweis),
+// parent (UUID des Elterntickets im selben Kanal; UDS-Erweiterung, NIP-AR erlaubt Client-Tags).
+// Unbekannte Tags und Inhaltsfelder anderer Clients bleiben beim Bearbeiten erhalten (NIP-AR „Client behavior“).
+// root (Gesprächsanker) zählt mit zu den erhaltenen Tags; auth-Tags gehören zur alten Fassung und fallen weg.
+// Kurz-ID: die ersten 6 Hex-Zeichen der UUID (#23df51), nur Anzeige und Suche.
 // Inhalt: {"version":3,"description":"…","images":[]}.
 // Jede Fassung ist ein vollständiger Stand; der Relay lehnt eine Änderung mit
 // veraltetem prev ab, dann wird die eigene Änderung auf den neuen Stand gelegt.
@@ -18,6 +22,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 
 const tag = (e, n) => e?.tags?.find((t) => t[0] === n)?.[1];
+const KNOWN = new Set(["ar", "d", "h", "type", "title", "op", "prev", "status", "assignee", "creator", "via", "parent", "auth"]);
+export const shortId = (id) => String(id ?? "").replace(/-/g, "").slice(0, 6);
+// Findet ein Ticket per UUID, Kurz-ID oder Präfix (ab 4 Hex-Zeichen, „#“ optional).
+export function findTicket(list, ref) {
+  const q = String(ref ?? "").trim().toLowerCase().replace(/^#/, "").replace(/-/g, "");
+  if (!/^[0-9a-f]{4,32}$/.test(q)) return { error: "Ticket-ID ungültig: " + ref };
+  const hits = list.filter((t) => t.id.replace(/-/g, "").startsWith(q));
+  if (hits.length > 1) return { error: `ID „${ref}“ ist mehrdeutig: ` + hits.map((t) => t.id).join(", ") };
+  return { ticket: hits[0] ?? null };
+}
 const tags = (e, n) => (e?.tags ?? []).filter((t) => t[0] === n).map((t) => t[1]);
 
 export function ticketOf(event) {
@@ -27,7 +41,8 @@ export function ticketOf(event) {
   if (!UUID.test(id ?? "") || !UUID.test(channel ?? "")) return null;
   let content = {};
   try { const c = JSON.parse(event.content || "{}"); if (c && typeof c === "object" && !Array.isArray(c)) content = c; } catch { return null; }
-  const creator = tag(event, "creator"), via = tag(event, "via");
+  const creator = tag(event, "creator"), via = tag(event, "via"), parent = tag(event, "parent");
+  const { version: _v, description: _d, images: _i, ...extraContent } = content;
   return {
     id, channel,
     title: (tag(event, "title") ?? "").slice(0, MAX_TITLE),
@@ -37,6 +52,10 @@ export function ticketOf(event) {
     assignees: [...new Set(tags(event, "assignee").filter((p) => HEX64.test(p)))].slice(0, MAX_ASSIGNEES),
     creator: HEX64.test(creator ?? "") ? creator : undefined,
     via: HEX64.test(via ?? "") ? via : undefined,
+    parent: UUID.test(parent ?? "") && parent !== id ? parent : undefined,
+    shortId: shortId(id),
+    extraTags: (event.tags ?? []).filter((t) => !KNOWN.has(t[0])),
+    extraContent,
     revision: event.id, editor: event.pubkey, updatedAt: event.created_at,
   };
 }
@@ -58,7 +77,9 @@ function checked(f) {
   const assignees = [...new Set(f.assignees ?? [])];
   if (!assignees.every((p) => HEX64.test(p))) throw new Error("Zuständige als Pubkeys (hex) angeben.");
   if (assignees.length > MAX_ASSIGNEES) throw new Error(`Höchstens ${MAX_ASSIGNEES} Zuständige.`);
-  return { title, description: String(f.description ?? ""), status: f.status, images: f.images ?? [], assignees };
+  const parent = f.parent || undefined;
+  if (parent && !UUID.test(parent)) throw new Error("Elternticket: ungültige ID.");
+  return { title, description: String(f.description ?? ""), status: f.status, images: f.images ?? [], assignees, parent };
 }
 
 const isConflict = (e) => /conflict|prev|current revision|stale|outdated/i.test(String(e?.message ?? e));
@@ -79,7 +100,9 @@ export function createStore(getSession) {
     const base = target.base;
     const creator = base ? base.creator : s.viewer;
     const via = base ? base.via : target.via;
-    const content = JSON.stringify({ version: 3, description: f.description, images: f.images });
+    const id = base?.id ?? target.id;
+    if (f.parent === id) throw new Error("Ein Ticket kann nicht sein eigenes Unterticket sein.");
+    const content = JSON.stringify({ ...(base?.extraContent ?? {}), version: 3, description: f.description, images: f.images });
     if (content.length > MAX_CONTENT) throw new Error("Beschreibung zu lang zum Speichern.");
     const ac = signal ?? AbortSignal.timeout(20_000);
     const event = await writer.sign({
@@ -87,12 +110,14 @@ export function createStore(getSession) {
       created_at: Math.floor(Date.now() / 1000),
       content,
       tags: [
-        ["ar", "1"], ["d", base?.id ?? target.id], ["h", base?.channel ?? target.channel], ["type", TYPE],
+        ["ar", "1"], ["d", id], ["h", base?.channel ?? target.channel], ["type", TYPE],
         ["title", f.title], ["op", base ? "update" : "create"],
         ...(base ? [["prev", base.revision]] : []),
         ["status", f.status], ...f.assignees.map((p) => ["assignee", p]),
         ...(creator ? [["creator", creator]] : []),
         ...(via ? [["via", via]] : []),
+        ...(f.parent ? [["parent", f.parent]] : []),
+        ...(base?.extraTags ?? []),
       ],
     }, ac);
     await writer.publish(event, ac);
