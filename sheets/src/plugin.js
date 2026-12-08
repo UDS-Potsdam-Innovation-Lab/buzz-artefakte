@@ -101,13 +101,10 @@ export function apply(ctx) {
           h(Btn, { size: "sm", variant: "ghost", onClick: () => setRenaming(null) }, "Abbrechen"))
       : null;
 
-    return h("div", { ref: frame, style: fs.style },
-      h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", alignItems: "center", padding: "var(--space-2) var(--space-4, 16px)" } },
-        onBack && !fs.full ? h(Btn, { variant: "ghost", size: "sm", onClick: onBack }, "← Zurück") : null,
-        h("strong", null, title || "Tabelle"),
-        h("span", { style: { marginLeft: "auto", ...muted } }, status),
-        fs.button),
-      h("div", { role: "toolbar", "aria-label": "Tabelle bearbeiten", style: { display: "flex", gap: "2px", alignItems: "center", flexWrap: "wrap", padding: "0 var(--space-4, 16px) var(--space-2, 8px)" } },
+    const name = title || "Tabelle";
+    return h(onBack ? kit.Panel : kit.Plain, { ref: frame, label: name, full: fs.full },
+      h(kit.Header, { title: name, icon: onBack ? ICON : undefined, onBack: onBack && !fs.full ? onBack : undefined, backLabel: "Zurück zu Tabellen", status, actions: fs.button }),
+      h("div", { role: "toolbar", "aria-label": "Tabelle bearbeiten", style: { display: "flex", gap: "2px", alignItems: "center", flexWrap: "wrap", padding: "var(--space-2, 8px) var(--space-4, 16px)" } },
         tool(h("b", null, "F"), "bold", null, { title: "Fett", "aria-label": "Fett" }),
         tool(h("i", null, "K"), "italic", null, { title: "Kursiv", "aria-label": "Kursiv" }),
         sep(),
@@ -122,11 +119,13 @@ export function apply(ctx) {
         h(Btn, { variant: "ghost", size: "sm", disabled: !api.current, onClick: () => setRenaming(api.current?.activeSheetName() ?? "") }, "Blatt umbenennen"),
         tool("Blatt löschen", "deleteSheet", null, { disabled: !api.current || (api.current?.sheetCount?.() ?? 1) < 2 })),
       renameBar ? h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)" } }, renameBar) : null,
-      h("div", { ref: box, style: { position: "relative", flex: 1, minHeight: fs.full ? 0 : "60vh", overflow: "auto", padding: "0 var(--space-4, 16px) var(--space-4, 16px)" } }));
+      h("div", { ref: box, style: { position: "relative", flex: 1, minHeight: fs.full ? 0 : "320px", overflow: "auto", padding: "0 var(--space-4, 16px) var(--space-4, 16px)" } }));
   }
 
   const Page = kit.ArtifactPage({
     title: "Tabellen",
+    plural: "Tabellen",
+    icon: ICON,
     intro: "Tabellen gehören zu einem Kanal. Wer im Kanal ist, kann sie sehen und bearbeiten, auch Agents. Formeln wie =SUM(A1:A5) funktionieren.",
     noun: "Tabelle",
     placeholder: "Neue Tabelle",

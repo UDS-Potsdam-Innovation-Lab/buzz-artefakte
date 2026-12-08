@@ -4,6 +4,7 @@ import { buzzKit } from "../../shared/buzz-kit.js";
 
 export const inject = ["react", "pages", "panels", "agents", "relay"];
 
+const ICON = 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Cpath%20stroke%3D%22none%22%20d%3D%22M0%200h24v24H0z%22%20fill%3D%22none%22%20/%3E%20%3Cpath%20d%3D%22M8%2019h-3a2%202%200%200%201%20-2%20-2v-10a2%202%200%200%201%202%20-2h14a2%202%200%200%201%202%202v11a1%201%200%200%201%20-1%201%22%20/%3E%20%3Cpath%20d%3D%22M11%2017a1%201%200%200%201%201%20-1h4a1%201%200%200%201%201%201v1a1%201%200%200%201%20-1%201h-4a1%201%200%200%201%20-1%20-1l0%20-1%22%20/%3E%20%3C/svg%3E';
 const TARGET = /^uds-whiteboard:([0-9a-f-]{36})\/([0-9a-f-]{36})$/;
 const targetOf = (channel, id) => `uds-whiteboard:${channel}/${id}`;
 
@@ -185,41 +186,19 @@ export function apply(ctx) {
     }, [channel, id]);
     // Vollbild: echtes Vollbild, wo Buzz es erlaubt; sonst füllt das Board das Buzz-Fenster.
     const frame = React.useRef(null);
-    const [full, setFull] = React.useState(false);
-    React.useEffect(() => {
-      if (!full) return undefined;
-      const onKey = (e) => { if (e.key === "Escape" && !document.fullscreenElement && !box.current?.contains(e.target)) setFull(false); };
-      const onFs = () => { if (!document.fullscreenElement) setFull(false); };
-      document.addEventListener("keydown", onKey);
-      document.addEventListener("fullscreenchange", onFs);
-      return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("fullscreenchange", onFs); };
-    }, [full]);
-    function toggleFull() {
-      if (full) {
-        setFull(false);
-        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
-        return;
-      }
-      setFull(true);
-      void frame.current?.requestFullscreen?.().catch(() => { /* Rückfall: füllt das Fenster */ });
-    }
-    const frameStyle = full
-      ? { position: "fixed", inset: 0, zIndex: 2147483000, display: "flex", flexDirection: "column", background: "var(--surface-base, Canvas)", color: "var(--text-primary, CanvasText)" }
-      : { display: "flex", flexDirection: "column", height: "100%", minHeight: "70vh" };
-    return h("div", { ref: frame, style: frameStyle },
-      h("div", { style: { display: "flex", gap: "var(--space-2)", alignItems: "center", padding: "var(--space-2) var(--space-4, 16px)" } },
-        onBack && !full ? h(Btn, { variant: "ghost", size: "sm", onClick: onBack }, "← Zurück") : null,
-        h("strong", null, title || "Whiteboard"),
-        h("span", { style: { marginLeft: "auto", color: "var(--text-secondary, inherit)" } }, status),
-        h(Btn, { variant: "ghost", size: "sm", onClick: toggleFull, title: full ? "Vollbild beenden (Esc)" : "Vollbild" }, full ? "Vollbild beenden" : "Vollbild"),
-      ),
-      h("div", { ref: box, style: { position: "relative", flex: 1, minHeight: full ? 0 : "60vh" } }),
+    const fs = kit.useFullscreen(frame, box);
+    const name = title || "Whiteboard";
+    return h(onBack ? kit.Panel : kit.Plain, { ref: frame, label: name, full: fs.full },
+      h(kit.Header, { title: name, icon: onBack ? ICON : undefined, onBack: onBack && !fs.full ? onBack : undefined, backLabel: "Zurück zu Whiteboards", status, actions: fs.button }),
+      h("div", { ref: box, style: { position: "relative", flex: 1, minHeight: fs.full ? 0 : "320px" } }),
     );
   }
 
   // Übersicht mit Kanal-Finder aus dem gemeinsamen Baustein (wie Tabellen).
   const WhiteboardsPage = kit.ArtifactPage({
     title: "Whiteboards",
+    plural: "Whiteboards",
+    icon: ICON,
     intro: "Whiteboards gehören zu einem Kanal. Wer im Kanal ist, kann sie sehen und bearbeiten, auch Agents.",
     noun: "Whiteboard",
     placeholder: "Neues Whiteboard",
@@ -228,7 +207,7 @@ export function apply(ctx) {
     Open: (p) => h(Board, p),
   });
 
-  ctx.pages.register({ id: "main", title: "Whiteboards", primary: true, placement: "dock", icon: 'data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22currentColor%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%20%3E%20%3Cpath%20stroke%3D%22none%22%20d%3D%22M0%200h24v24H0z%22%20fill%3D%22none%22%20/%3E%20%3Cpath%20d%3D%22M8%2019h-3a2%202%200%200%201%20-2%20-2v-10a2%202%200%200%201%202%20-2h14a2%202%200%200%201%202%202v11a1%201%200%200%201%20-1%201%22%20/%3E%20%3Cpath%20d%3D%22M11%2017a1%201%200%200%201%201%20-1h4a1%201%200%200%201%201%201v1a1%201%200%200%201%20-1%201h-4a1%201%200%200%201%20-1%20-1l0%20-1%22%20/%3E%20%3C/svg%3E', component: WhiteboardsPage });
+  ctx.pages.register({ id: "main", title: "Whiteboards", primary: true, placement: "dock", icon: ICON, component: WhiteboardsPage });
 
   ctx.panels.register({
     id: "board",

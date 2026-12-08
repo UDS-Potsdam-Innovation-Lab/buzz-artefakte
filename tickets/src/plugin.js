@@ -120,7 +120,7 @@ export function apply(ctx) {
 
   // ---------- Board ----------
   // channel: Kanal-ID oder ALL; channels: alle wählbaren Kanäle ({id, name}) für ALL.
-  function Board({ channel, channels = [], toolbar }) {
+  function Board({ channel, channels = [], toolbar, page = false, note }) {
     const all = channel === ALL;
     const scope = all ? channels.map((c) => c.id) : [channel];
     const scopeKey = scope.join(",");
@@ -194,7 +194,7 @@ export function apply(ctx) {
         onDragLeave: () => setDragOver((d) => (d === s ? null : d)),
         onDrop: (e) => { e.preventDefault(); setDragOver(null); const t = tickets.find((x) => x.id === e.dataTransfer.getData("text/x-ticket")); if (t) move(t, s); },
         style: { flex: "1 1 240px", minWidth: "220px", display: "flex", flexDirection: "column", gap: "var(--space-2, 8px)", padding: "var(--space-2, 8px)",
-          borderRadius: "var(--radius-card, 10px)", background: dragOver === s ? "var(--surface-hover, rgba(127,127,127,.14))" : "var(--surface-sunken, rgba(127,127,127,.06))",
+          borderRadius: "var(--radius-card, 10px)", background: dragOver === s ? "var(--affordance-subtle-hover, rgba(127,127,127,.14))" : "var(--affordance-subtle, rgba(127,127,127,.06))",
           outline: dragOver === s ? "2px dashed var(--border-focus, #6366f1)" : "none" },
       },
         h("div", { style: { display: "flex", alignItems: "center", gap: "6px", padding: "2px 4px" } },
@@ -208,17 +208,20 @@ export function apply(ctx) {
     const sw = (label, checked, set) => ui?.Switch ? h(ui.Switch, { label, checked, onCheckedChange: set })
       : h("label", null, h("input", { type: "checkbox", checked, onChange: (e) => set(e.target.checked) }), " ", label);
 
-    return h("div", { ref: frame, style: { ...fs.style, minHeight: fs.full ? undefined : "60vh" } },
-      h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", alignItems: "center", flexWrap: "wrap", padding: "var(--space-2, 8px) var(--space-4, 16px)" } },
+    const actions = h(React.Fragment, null, h(kit.IconBtn, { icon: "refresh", label: "Aktualisieren", onClick: () => reload() }), fs.button);
+    const headed = page || fs.full;
+    return h(page ? kit.Panel : kit.Plain, { ref: frame, label: "Tickets", full: fs.full },
+      headed ? h(kit.Header, { title: "Tickets", icon: ICON, status, actions }) : null,
+      h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", alignItems: "center", flexWrap: "wrap", padding: "var(--space-3, 12px) var(--space-4, 16px)" } },
         toolbar ?? null,
         h(Btn, { variant: "prominent", size: "sm", onClick: () => setEdit({ status: "todo" }) }, "Neues Ticket"),
         sw("Nur meine", onlyMine, setOnlyMine),
         sw("Abgebrochene", showCancelled, setShowCancelled),
-        h("span", { style: { marginLeft: "auto", ...muted } }, status),
-        h(Btn, { variant: "ghost", size: "sm", onClick: () => reload() }, "Aktualisieren"),
-        fs.button),
-      error ? h("p", { role: "alert", style: { margin: "0 var(--space-4, 16px)", color: "var(--text-danger, #c00)" } }, error) : null,
-      h("div", { style: { flex: 1, minHeight: 0, display: "flex", gap: "var(--space-3, 12px)", alignItems: "stretch", overflowX: "auto", padding: "0 var(--space-4, 16px) var(--space-4, 16px)" } },
+        headed ? null : h("span", { className: "text-caption", style: { marginLeft: "auto", color: "var(--text-metadata)" } }, status),
+        headed ? null : actions),
+      note ? h("p", { role: "status", className: "text-body-sm text-subtle", style: { margin: "0 var(--space-4, 16px) var(--space-2, 8px)" } }, note) : null,
+      error ? h("p", { role: "alert", className: "uds-error", style: { margin: "0 var(--space-4, 16px) var(--space-2, 8px)" } }, error) : null,
+      h("div", { style: { flex: 1, minHeight: page ? 0 : "320px", display: "flex", gap: "var(--space-3, 12px)", alignItems: "stretch", overflowX: "auto", padding: "0 var(--space-4, 16px) var(--space-4, 16px)" } },
         ...cols.map(column)),
       h(TicketDialog, {
         open: Boolean(edit), ticket: edit?.ticket, initialStatus: edit?.status, channel, channelChoices: all ? channels : null,
@@ -243,18 +246,11 @@ export function apply(ctx) {
       const ok = ctx.panels.requestOpen({ target: targetOf(channel), channelId: channel });
       setNote(ok ? "Neben dem Chat geöffnet." : "Öffne zuerst den Kanal; dann über Kanal-Menü → Tickets neben dem Chat.");
     };
-    const picker = h(kit.ChannelPicker, { channels: chans.length ? [ALL_ENTRY, ...chans] : [], value: channel, onChange: choose });
+    const picker = h(kit.ChannelPicker, { channels: chans.length ? [ALL_ENTRY, ...chans] : [], value: channel, onChange: choose, size: "sm" });
     const all = channel === ALL;
-    return h("div", { style: { display: "flex", flexDirection: "column", height: "100%" } },
-      h("div", { style: { padding: "var(--space-panel-inset, 24px) var(--space-panel-inset, 24px) 0", display: "grid", gap: "var(--space-2, 8px)" } },
-        h("h1", { style: { margin: 0, fontSize: "var(--text-title, 24px)", lineHeight: "var(--text-title--line-height, 1.3)", fontWeight: "var(--text-title--font-weight, 600)" } }, "Tickets"),
-        h("p", { style: { margin: 0, ...muted } }, all ? "Alle Tickets aus deinen Kanälen. Jede Karte zeigt ihren Kanal; „Nur meine“ zeigt, was dir zugewiesen ist oder was du angelegt hast."
-          : "Tickets gehören zu einem Kanal. Wer im Kanal ist, sieht und bearbeitet sie, Menschen wie Agents. Ziehe Karten zwischen die Spalten oder nutze ihr Menü."),
-        error ? h("p", { role: "alert", style: { margin: 0, color: "var(--text-danger, #c00)" } }, error) : null,
-        note ? h("p", { role: "status", style: { margin: 0, ...muted } }, note) : null),
-      channel
-        ? h("div", { style: { flex: 1, minHeight: 0 } }, h(Board, { key: channel, channel, channels: chans, toolbar: h(React.Fragment, null, picker, all ? null : h(Btn, { variant: "ghost", size: "sm", onClick: beside, title: "Board neben dem Chat dieses Kanals öffnen" }, "Neben Chat")) }))
-        : h("div", { style: { padding: "var(--space-4, 16px) var(--space-panel-inset, 24px)", display: "flex", gap: "var(--space-2, 8px)", alignItems: "center" } }, h("span", { style: muted }, "Kanal:"), picker));
+    const toolbar = h(React.Fragment, null, picker,
+      all ? null : h(Btn, { variant: "ghost", size: "sm", onClick: beside, title: "Board neben dem Chat dieses Kanals öffnen" }, "Neben Chat"));
+    return h(Board, { key: channel, channel, channels: chans, page: true, toolbar, note: error || note });
   }
   ctx.pages.register({ id: "main", title: "Tickets", primary: true, placement: "dock", icon: ICON, component: Page });
 

@@ -81,21 +81,19 @@ export function buzzKit(ctx) {
   const hint = (c) => c.special ? c.hint ?? "" : [TYPE[c.type] ?? c.type, c.private && !c.dm ? "privat" : "", c.parent ? "in #" + c.parent : "",
     c.members && !c.dm ? `${c.members} Mitglieder` : "", ago(c.last), c.twin ? "ID " + c.id.slice(0, 8) : ""].filter(Boolean).join(" · ");
 
-  // Kanal-Finder: Knopf öffnet einen Buzz-Dialog mit Suche und Sortierung.
+  // Kanal-Liste mit Suche und Sortierung (im Kanal-Finder und im Anlegen-Dialog).
   const SORTS = { recent: "Zuletzt aktiv", name: "Name A–Z" };
-  function ChannelPicker({ channels: chans, value, onChange }) {
-    const [open, setOpen] = React.useState(false);
+  function ChannelList({ channels: chans, value, onChange, onChoose }) {
     const [query, setQuery] = React.useState("");
     const [sort, setSort] = React.useState("recent");
     const [active, setActive] = React.useState(0);
-    const selected = chans.find((c) => c.id === value);
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const shown = chans
       .filter((c) => words.every((w) => (c.name + " " + hint(c)).toLowerCase().includes(w)))
       .sort(sort === "recent" ? (a, b) => (b.last - a.last) || a.name.localeCompare(b.name, "de") : (a, b) => (a.dm - b.dm) || a.name.localeCompare(b.name, "de"))
       .sort((a, b) => Boolean(b.special) - Boolean(a.special)); // Sondereinträge (z. B. „Alle Kanäle“) immer oben
-    React.useEffect(() => { setActive(0); }, [query, sort, open]);
-    const choose = (c) => { onChange(c.id); setOpen(false); setQuery(""); };
+    React.useEffect(() => { setActive(0); }, [query, sort]);
+    const choose = (c) => { onChange(c.id); onChoose?.(c); };
     const onKey = (e) => {
       if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(i + 1, shown.length - 1)); }
       else if (e.key === "ArrowUp") { e.preventDefault(); setActive((i) => Math.max(i - 1, 0)); }
@@ -103,27 +101,136 @@ export function buzzKit(ctx) {
     };
     const row = (c, i) => h("button", {
       key: c.id, type: "button", role: "option", "aria-selected": c.id === value, onClick: () => choose(c), onMouseEnter: () => setActive(i),
-      style: { textAlign: "left", display: "grid", gap: "1px", width: "100%", padding: "var(--space-2, 8px) var(--space-3, 12px)", border: 0, borderRadius: "var(--radius-control, 8px)", font: "inherit", color: "inherit", cursor: "pointer",
-        background: i === active ? "var(--surface-hover, rgba(127,127,127,.14))" : "transparent" },
-    }, h("span", { style: { fontWeight: c.id === value ? 600 : 500 } }, label(c) + (c.id === value ? "  ✓" : "")),
-      h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } }, hint(c)));
-    const body = h("div", { style: { display: "grid", gap: "var(--space-3, 12px)" }, onKeyDown: onKey },
+      className: "uds-option", "data-active": i === active || undefined,
+    }, h("span", { className: "text-body-sm", style: { fontWeight: c.id === value ? 600 : 500 } }, label(c) + (c.id === value ? "  ✓" : "")),
+      h("span", { className: "text-caption text-subtle" }, hint(c)));
+    return h("div", { style: { display: "grid", gap: "var(--space-3, 12px)" }, onKeyDown: onKey },
       h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", alignItems: "center" } },
-        h("div", { style: { flex: 1 } }, h(TextInput, { value: query, onValueChange: setQuery, placeholder: "Kanal suchen …", "aria-label": "Kanal suchen" })),
+        h("div", { style: { flex: 1 } }, h(Search, { value: query, onValueChange: setQuery, placeholder: "Kanal suchen", label: "Kanal suchen" })),
         ui?.Menu
           ? h(ui.Menu, { label: SORTS[sort], align: "end", items: Object.entries(SORTS).map(([k, v]) => ({ label: v, onSelect: () => setSort(k) })) })
           : h("select", { value: sort, onChange: (e) => setSort(e.target.value), "aria-label": "Sortierung" }, ...Object.entries(SORTS).map(([k, v]) => h("option", { key: k, value: k }, v)))),
-      h("div", { role: "listbox", "aria-label": "Kanäle", style: { display: "grid", gap: "2px", maxHeight: "min(52vh, 420px)", overflowY: "auto", margin: "0 calc(-1 * var(--space-2, 8px))", padding: "0 var(--space-2, 8px)" } },
+      h("div", { role: "listbox", "aria-label": "Kanäle", className: "uds-options" },
         ...shown.map(row),
-        shown.length ? null : h("p", { style: { margin: "var(--space-2, 8px) 0", ...muted } }, "Kein Kanal passt zur Suche.")),
-      h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } }, `${shown.filter((c) => !c.special).length} von ${chans.filter((c) => !c.special).length} Kanälen`));
-    const button = h(Btn, { variant: "subtle", disabled: !chans.length, onClick: () => setOpen(true), "aria-label": "Kanal wählen" }, selected ? label(selected) : "Kanal wählen …");
+        shown.length ? null : h("p", { className: "text-body-sm text-subtle", style: { margin: "var(--space-2, 8px)" } }, "Kein Kanal passt zur Suche.")),
+      h("span", { className: "text-caption text-subtle" }, `${shown.filter((c) => !c.special).length} von ${chans.filter((c) => !c.special).length} Kanälen`));
+  }
+
+  // Kanal-Finder: Knopf öffnet einen Buzz-Dialog mit der Kanal-Liste.
+  function ChannelPicker({ channels: chans, value, onChange, size = "md" }) {
+    const [open, setOpen] = React.useState(false);
+    const selected = chans.find((c) => c.id === value);
+    const button = h(Btn, { variant: "subtle", size, disabled: !chans.length, onClick: () => setOpen(true), "aria-label": "Kanal wählen", title: "Kanal wählen" }, selected ? label(selected) : "Kanal wählen …");
     if (!ui?.Dialog) {
       return h("select", { value: value ?? "", onChange: (e) => onChange(e.target.value), "aria-label": "Kanal" },
         h("option", { value: "" }, "Kanal wählen …"), ...chans.map((c) => h("option", { key: c.id, value: c.id }, label(c) + (c.twin ? " (" + hint(c) + ")" : ""))));
     }
     return h(React.Fragment, null, button,
-      h(ui.Dialog, { open, onOpenChange: (o) => { setOpen(o); if (!o) setQuery(""); }, title: "Kanal wählen", description: "Nur Kanäle, in denen du Mitglied bist. Archivierte erscheinen nicht.", dismissOnOutsideClick: true }, body));
+      h(ui.Dialog, { open, onOpenChange: setOpen, title: "Kanal wählen", description: "Nur Kanäle, in denen du Mitglied bist. Archivierte erscheinen nicht.", dismissOnOutsideClick: true },
+        open ? h(ChannelList, { channels: chans, value, onChange, onChoose: () => setOpen(false) }) : null));
+  }
+
+  // ---------- Seitenaufbau wie die Buzz-Plugins Docs und Workflows ----------
+  // Host-Klassen: .panel (Fläche), .panel-header/.panel-header-label (Kopfzeile),
+  // .buzz-button (Knöpfe). Eigene Regeln nur mit Host-Tokens, Präfix uds-.
+  const CSS = `
+.uds-page{display:flex;flex-direction:column;height:100%;min-height:0}
+.uds-page[data-full]{position:fixed;inset:0;z-index:2147483000;border-radius:0;background:var(--surface-panel);color:var(--text-standard)}
+.uds-body{flex:1;min-height:0;overflow:auto;padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-4)}
+.uds-fill{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.uds-header-status{color:var(--text-metadata);white-space:nowrap;padding-inline:var(--space-2)}
+.uds-icon{display:inline-block;flex:0 0 auto;background:currentColor;-webkit-mask:var(--uds-icon) center/contain no-repeat;mask:var(--uds-icon) center/contain no-repeat}
+.uds-search{box-sizing:border-box;display:flex;width:100%;min-height:var(--size-control);align-items:center;gap:var(--space-row-gap);border:1px solid var(--border-prominent);border-radius:var(--radius-pill);padding:0 var(--space-control-inset);background:var(--surface-panel);color:var(--text-metadata);font-size:var(--text-body-sm);line-height:var(--text-body-sm--line-height)}
+.uds-search:has(.uds-search-actions){padding-inline-end:var(--space-1)}
+.uds-search>svg{flex-shrink:0}
+.uds-search input{flex:1;width:0;min-width:0;margin:0;padding:0;border:0;outline:none;box-shadow:none;background:transparent;color:var(--text-standard);font:inherit;appearance:none}
+.uds-search input::placeholder{color:var(--text-metadata);opacity:1}
+.uds-search input::-webkit-search-cancel-button{display:none}
+.uds-search-actions{display:flex;align-items:center;gap:var(--space-1)}
+.uds-grid{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,clamp(8rem,(100% - var(--space-4)) / 2,11rem)),1fr));gap:var(--space-4)}
+.uds-tile{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-1);border-radius:var(--radius-row);color:var(--text-standard);text-align:start;width:100%}
+.uds-thumb,.uds-new{display:block;width:100%;aspect-ratio:8/5;overflow:hidden;border-radius:var(--radius-row);background:var(--affordance-subtle)}
+.uds-thumb{margin-block-end:var(--space-1)}
+.uds-new{display:grid;place-content:center;color:var(--text-standard)}
+.uds-tile:is(:hover,:focus-visible) .uds-thumb,.uds-tile:is(:hover,:focus-visible).uds-new{background:var(--affordance-subtle-hover)}
+.uds-tile:focus-visible{outline:2px solid var(--text-standard);outline-offset:2px}
+.uds-paper{fill:var(--surface-preview-paper);filter:drop-shadow(var(--shadow-xs))}
+.uds-thumb-text{display:grid;row-gap:var(--space-1);justify-items:start;color:var(--text-metadata);overflow-wrap:anywhere}
+.uds-tile-title{overflow-wrap:anywhere}
+.uds-meta{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);min-width:0}
+.uds-options{display:grid;gap:2px;max-height:min(52vh,420px);overflow-y:auto;margin:0 calc(-1 * var(--space-2));padding:0 var(--space-2)}
+[role=dialog] form .uds-options{max-height:min(34vh,300px)}
+.uds-option{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:1px;width:100%;padding:var(--space-2) var(--space-3);border-radius:var(--radius-row);color:var(--text-standard)}
+.uds-option[data-active]{background:var(--affordance-subtle-hover)}
+.uds-error{margin:0;color:var(--text-danger)}
+.uds-body.uds-body>*{flex-shrink:0;width:min(100%,52rem);margin-inline:auto}
+.uds-body.uds-body[data-wide]>*{width:100%}
+.uds-body.uds-body>p{margin-block:0}
+.uds-tile.uds-new{grid-template-columns:auto}
+`;
+  if (typeof document !== "undefined" && !document.getElementById("uds-kit-css")) {
+    const style = document.createElement("style");
+    style.id = "uds-kit-css";
+    style.textContent = CSS;
+    document.head.appendChild(style);
+  }
+
+  // Tabler-Icons, Strich 2, currentColor.
+  const PATHS = {
+    refresh: ["M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4", "M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"],
+    back: ["M15 6l-6 6l6 6"],
+    plus: ["M12 5l0 14", "M5 12l14 0"],
+    search: ["M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0", "M21 21l-6 -6"],
+    x: ["M18 6l-12 12", "M6 6l12 12"],
+    maximize: ["M4 8v-2a2 2 0 0 1 2 -2h2", "M4 16v2a2 2 0 0 0 2 2h2", "M16 4h2a2 2 0 0 1 2 2v2", "M16 20h2a2 2 0 0 0 2 -2v-2"],
+    minimize: ["M15 19v-2a2 2 0 0 1 2 -2h2", "M15 5v2a2 2 0 0 0 2 2h2", "M5 15h2a2 2 0 0 1 2 2v2", "M5 9h2a2 2 0 0 0 2 -2v-2"],
+    columns: ["M9 4v16", "M15 4v16", "M4 6a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"],
+  };
+  const Svg = ({ name, size = 16 }) => h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+    ...(PATHS[name] ?? []).map((d, i) => h("path", { key: i, d })));
+  // Icon aus einer data:-URL (wie das Dock-Icon), eingefärbt mit currentColor.
+  const Icon = ({ src, size = 16 }) => h("span", { className: "uds-icon", "aria-hidden": "true", style: { width: size, height: size, "--uds-icon": `url("${src}")` } });
+
+  // Icon-Knopf im Stil des Host-IconButton (ghost, sm).
+  function IconBtn({ icon, label: name, onClick, disabled, busy, pressed }) {
+    return h("button", {
+      type: "button", "data-buzz-ui": "", className: "buzz-button", "data-variant": "ghost", "data-size": "sm",
+      "data-icon-variant": "ghost", "data-icon-size": "sm", "data-icon-shape": "control",
+      "aria-label": name, title: name, onClick, disabled: disabled || busy, "aria-busy": busy || undefined, "aria-pressed": pressed,
+    }, h("span", { className: "buzz-button-label" }, typeof icon === "string" ? h(Svg, { name: icon }) : icon));
+  }
+
+  // Kapsel-Suchfeld wie in Docs.
+  function Search({ value, onValueChange, placeholder = "Suchen", label: name = "Suchen", trailing }) {
+    const ref = React.useRef(null);
+    return h("div", { className: "uds-search" },
+      h(Svg, { name: "search" }),
+      h("input", { ref, type: "search", value, placeholder, "aria-label": name, autoCorrect: "off", autoCapitalize: "none", spellCheck: false, onChange: (e) => onValueChange(e.target.value) }),
+      value || trailing ? h("span", { className: "uds-search-actions" },
+        value ? h(IconBtn, { icon: "x", label: name + " leeren", onClick: () => { onValueChange(""); ref.current?.focus(); } }) : null,
+        trailing ?? null) : null);
+  }
+
+  // Fläche der Seite (Host-Panel) und Kopfzeile (Host-PanelHeader).
+  const Panel = React.forwardRef(function Panel({ label: name, full, children }, ref) {
+    return h("section", { ref, "aria-label": name, "data-buzz-surface": "", "data-shape": "panel", className: "panel uds-page", "data-full": full || undefined }, children);
+  });
+  const Plain = React.forwardRef(function Plain({ label: name, full, children }, ref) {
+    return h("div", { ref, "aria-label": name, className: "uds-page", "data-full": full || undefined }, children);
+  });
+  function Header({ title, icon, onBack, backLabel = "Zurück", status, actions }) {
+    return h("header", { "data-buzz-ui": "", className: "panel-header", "data-variant": "default" },
+      onBack ? h(IconBtn, { icon: "back", label: backLabel, onClick: onBack }) : null,
+      h("div", { className: "panel-header-title" },
+        h("div", { className: "panel-header-label", style: onBack ? { paddingInlineStart: 0 } : undefined },
+          icon ? h("span", { className: "panel-header-label-icon", "aria-hidden": "true" }, typeof icon === "string" && icon.startsWith("data:") ? h(Icon, { src: icon }) : icon) : null,
+          h("h2", { title: typeof title === "string" ? title : undefined }, title))),
+      status || actions ? h("div", { className: "panel-header-actions" },
+        status ? h("span", { className: "uds-header-status text-caption", role: "status" }, status) : null,
+        actions ?? null) : null);
+  }
+  function Body({ wide, children }) {
+    return h("div", { className: "uds-body", "data-wide": wide || undefined }, children);
   }
 
   // Vollbild: echtes Vollbild, wo erlaubt; sonst füllt das Element das Fenster.
@@ -147,67 +254,107 @@ export function buzzKit(ctx) {
       void frame.current?.requestFullscreen?.().catch(() => {});
     };
     const style = full
-      ? { position: "fixed", inset: 0, zIndex: 2147483000, display: "flex", flexDirection: "column", background: "var(--surface-base, Canvas)", color: "var(--text-primary, CanvasText)" }
-      : { display: "flex", flexDirection: "column", height: "100%", minHeight: "70vh" };
-    const button = h(Btn, { variant: "ghost", size: "sm", onClick: toggle, title: full ? "Vollbild beenden (Esc)" : "Vollbild" }, full ? "Vollbild beenden" : "Vollbild");
-    return { full, style, button };
+      ? { position: "fixed", inset: 0, zIndex: 2147483000, display: "flex", flexDirection: "column", background: "var(--surface-panel, Canvas)", color: "var(--text-standard, CanvasText)" }
+      : { display: "flex", flexDirection: "column", height: "100%", minHeight: 0 };
+    const button = h(IconBtn, { icon: full ? "minimize" : "maximize", label: full ? "Vollbild beenden (Esc)" : "Vollbild", onClick: toggle });
+    return { full, style, button, toggle };
   }
 
-  // Übersichtsseite: neu anlegen (Kanal + Titel) und Liste der vorhandenen.
-  // opts: {title, intro, noun, placeholder, list(channelIds), create(channel, title), Open}
+  const when = (sec) => {
+    const d = new Date(sec * 1000);
+    return d.toDateString() === new Date().toDateString()
+      ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })
+      : d.toLocaleDateString("de-DE", { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  };
+
+  // Kachel wie die Doc-Vorschau: Papier mit Icon und Titel, darunter Titel und Kanal · Zeit.
+  function Tile({ title, meta, icon, onOpen }) {
+    return h("li", null,
+      h("button", { type: "button", className: "uds-tile", "aria-label": title, "aria-description": meta, onClick: onOpen },
+        h("svg", { className: "uds-thumb", viewBox: "0 0 240 150", "aria-hidden": "true" },
+          h("path", { className: "uds-paper", d: "M22 149V48a18 18 0 0 1 18-18h160a18 18 0 0 1 18 18v101Z" }),
+          h("foreignObject", { x: 40, y: 50, width: 160, height: 99, overflow: "hidden" },
+            h("div", { className: "uds-thumb-text" },
+              icon ? h(Icon, { src: icon, size: 20 }) : null,
+              h("div", { className: "line-clamp-2 text-caption", dir: "auto" }, title)))),
+        h("span", { className: "uds-tile-title line-clamp-2 text-card-title", dir: "auto", title }, title),
+        h("span", { className: "uds-meta text-caption text-subtle" }, meta)));
+  }
+
+  // Übersichtsseite wie Docs: Kopfzeile, Suche, Kacheln mit „+“ zum Anlegen.
+  // opts: {title, icon, intro, noun, placeholder, list(channelIds), create(channel, title), Open}
+  // Open bekommt {channel, id, onBack, icon} und zeichnet seine Kopfzeile selbst (kit.Header).
   function ArtifactPage(opts) {
     return function Page() {
       const [chans, setChans] = React.useState([]);
-      const [channel, setChannel] = React.useState("");
       const [items, setItems] = React.useState([]);
       const [open, setOpen] = React.useState(null);
       const [error, setError] = React.useState("");
-      const [busy, setBusy] = React.useState(false);
-      const [newTitle, setNewTitle] = React.useState("");
+      const [loading, setLoading] = React.useState(true);
+      const [query, setQuery] = React.useState("");
+      const [creating, setCreating] = React.useState(false);
       const load = React.useCallback(async () => {
-        setError(""); setBusy(true);
+        setError(""); setLoading(true);
         try {
           const cs = await channels();
           setChans(cs);
           setItems(await opts.list(cs.map((c) => c.id)));
-        } catch (e) { setError(String(e?.message ?? e)); } finally { setBusy(false); }
+        } catch (e) { setError(String(e?.message ?? e)); } finally { setLoading(false); }
       }, []);
       React.useEffect(() => { void load(); }, [load]);
-      async function create(event) {
-        event?.preventDefault?.();
-        setError("");
-        if (!channel) return setError("Bitte zuerst einen Kanal wählen.");
-        setBusy(true);
-        try {
-          const it = await opts.create(channel, newTitle.trim() || opts.placeholder);
-          setNewTitle("");
-          setOpen({ channel: it.channel, id: it.id });
-        } catch (e) { setError(String(e?.message ?? e)); } finally { setBusy(false); }
-      }
-      if (open) return h(opts.Open, { ...open, onBack: () => { setOpen(null); void load(); } });
+      if (open) return h(opts.Open, { ...open, icon: opts.icon, onBack: () => { setOpen(null); void load(); } });
       const find = (id) => chans.find((c) => c.id === id);
-      const picker = h(ChannelPicker, { channels: chans, value: channel, onChange: setChannel });
-      return h("section", { style: { padding: "var(--space-panel-inset, 24px)", display: "grid", gap: "var(--space-4, 16px)", maxWidth: "760px" } },
-        h("div", { style: { display: "grid", gap: "var(--space-1, 4px)" } },
-          h("h1", { style: { margin: 0, fontSize: "var(--text-title, 24px)", lineHeight: "var(--text-title--line-height, 1.3)", fontWeight: "var(--text-title--font-weight, 600)" } }, opts.title),
-          h("p", { style: { margin: 0, ...muted } }, opts.intro)),
-        h("form", { onSubmit: create, style: { ...card, cursor: "default", gap: "var(--space-3, 12px)" } },
-          h("strong", null, "Neu: " + opts.noun),
-          h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", flexWrap: "wrap", alignItems: "center" } }, h("span", { style: muted }, "in"), picker),
-          h(FieldBox, { label: "Titel" }, h(TextInput, { value: newTitle, placeholder: opts.placeholder, onValueChange: setNewTitle, maxLength: 120 })),
-          h("div", null, h(Btn, { type: "submit", variant: "prominent", disabled: !channel, loading: busy }, "Anlegen"))),
-        error ? h("p", { role: "alert", style: { margin: 0, color: "var(--text-danger, #c00)" } }, error) : null,
-        h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } },
-          h("h2", { style: { margin: 0, fontSize: "var(--text-heading, 18px)", lineHeight: "var(--text-heading--line-height, 1.3)", fontWeight: "var(--text-heading--font-weight, 600)" } }, "Vorhanden"),
-          h(Btn, { variant: "ghost", size: "sm", onClick: load, loading: busy }, "Aktualisieren")),
-        !busy && !items.length ? h("p", { style: { margin: 0, ...muted } }, "Noch nichts angelegt.") : null,
-        h("div", { style: { display: "grid", gap: "var(--space-2, 8px)" } },
-          ...items.map((b) => h("button", { key: b.id, type: "button", style: card, onClick: () => setOpen({ channel: b.channel, id: b.id }) },
-            h("strong", null, b.title),
-            h("span", { style: { ...muted, fontSize: "var(--text-body-sm, 13px)" } }, `${label(find(b.channel)) || b.channel.slice(0, 8)} · ${new Date(b.updatedAt * 1000).toLocaleString("de-DE")}`)))));
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const visible = items
+        .filter((b) => words.every((w) => (b.title + " " + label(find(b.channel))).toLowerCase().includes(w)))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      return h(Panel, { label: opts.title },
+        h(Header, { title: opts.title, icon: opts.icon, actions: h(IconBtn, { icon: "refresh", label: "Aktualisieren", onClick: load, busy: loading }) }),
+        h(Body, null,
+          h(Search, { value: query, onValueChange: setQuery, label: opts.title + " durchsuchen", placeholder: "Suchen" }),
+          error ? h("div", { style: { display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" } },
+            h("p", { role: "alert", className: "uds-error" }, error), h(Btn, { size: "sm", variant: "subtle", onClick: load }, "Erneut versuchen")) : null,
+          h("ul", { className: "uds-grid", "aria-label": opts.title, "aria-busy": loading || undefined },
+            query ? null : h("li", null, h("button", { type: "button", className: "uds-tile uds-new", "aria-label": opts.placeholder, title: opts.placeholder, onClick: () => setCreating(true) }, h(Svg, { name: "plus", size: 20 }))),
+            ...visible.map((b) => h(Tile, {
+              key: b.channel + "/" + b.id, title: b.title, icon: opts.icon,
+              meta: [label(find(b.channel)) || "#" + b.channel.slice(0, 8), when(b.updatedAt)].join(" · "),
+              onOpen: () => setOpen({ channel: b.channel, id: b.id }),
+            }))),
+          !loading && query && !visible.length ? h("p", { role: "status", className: "text-body-sm text-subtle" }, `Keine passenden ${opts.plural ?? opts.title}.`) : null,
+          !loading && !query && !items.length && !error ? h("p", { className: "text-body-sm text-subtle" }, opts.intro) : null),
+        h(CreateDialog, { open: creating, opts, chans, onClose: () => setCreating(false), onCreated: (it) => { setCreating(false); setOpen({ channel: it.channel, id: it.id }); } }));
     };
   }
 
+  // Anlegen: ein Dialog mit Titel und Kanal-Liste (wie „New doc“, nur mit Kanalwahl).
+  function CreateDialog({ open, opts, chans, onClose, onCreated }) {
+    const [title, setTitle] = React.useState("");
+    const [channel, setChannel] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    const formId = React.useId();
+    React.useEffect(() => { if (open) { setTitle(""); setError(""); } }, [open]);
+    async function submit(event) {
+      event?.preventDefault?.();
+      if (!channel) return setError("Bitte einen Kanal wählen.");
+      setBusy(true); setError("");
+      try { onCreated(await opts.create(channel, title.trim() || opts.placeholder)); }
+      catch (e) { setError(String(e?.message ?? e)); } finally { setBusy(false); }
+    }
+    const body = h("form", { id: formId, onSubmit: submit, style: { display: "grid", gap: "var(--space-4, 16px)" } },
+      h(FieldBox, { label: "Titel" }, h(TextInput, { value: title, placeholder: opts.placeholder, onValueChange: setTitle, maxLength: 120 })),
+      h("div", { style: { display: "grid", gap: "var(--space-2, 8px)" } },
+        h("span", { className: "text-label" }, "Kanal"),
+        h(ChannelList, { channels: chans, value: channel, onChange: (id) => { setChannel(id); setError(""); } })),
+      error ? h("p", { role: "alert", className: "uds-error text-body-sm" }, error) : null);
+    const actions = h(React.Fragment, null,
+      h(Btn, { variant: "subtle", onClick: onClose, disabled: busy }, "Abbrechen"),
+      h(Btn, { variant: "prominent", type: "submit", form: formId, loading: busy, disabled: !channel }, "Anlegen"));
+    if (!ui?.Dialog) return open ? h("div", { role: "dialog", "aria-label": opts.placeholder, style: { ...card, cursor: "default", margin: "var(--space-4)" } }, body, h("div", { style: { display: "flex", gap: 8 } }, actions)) : null;
+    return h(ui.Dialog, { open, onOpenChange: (o) => { if (!o) onClose(); }, title: opts.placeholder, description: opts.intro, actions, dismissOnOutsideClick: false, preventClose: busy }, open ? body : null);
+  }
+
   // Tabler-Icon als data-URL (currentColor, Strich 2) wie die Buzz-Icons.
-  return { h, ui, Btn, TextInput, FieldBox, card, muted, channels, label, hint, ChannelPicker, useFullscreen, ArtifactPage };
+  return { h, ui, Btn, TextInput, FieldBox, card, muted, channels, label, hint, when, ChannelList, ChannelPicker, useFullscreen, ArtifactPage, Panel, Plain, Header, Body, IconBtn, Icon, Svg, Search, Tile };
 }
