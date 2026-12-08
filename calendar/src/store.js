@@ -173,8 +173,9 @@ export function createStore(getSession) {
     const w = writer();
     const ac = signal ?? AbortSignal.timeout(20_000);
     const event = await w.sign({ kind: KIND, created_at: Math.floor(Date.now() / 1000), content, tags: tagsList }, ac);
-    await w.publish(event, ac);
-    return event;
+    const out = await w.publish(event, ac);
+    // Agent-Sitzungen signieren erst beim Veröffentlichen und geben das signierte Event zurück.
+    return out && typeof out === "object" && out.id ? out : event;
   }
 
   async function publish(fields, target, signal) {

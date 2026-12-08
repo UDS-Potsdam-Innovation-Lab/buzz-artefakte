@@ -57,7 +57,22 @@ export function apply(ctx) {
   const { h, ui, Btn, TextInput, FieldBox, muted } = kit;
   const session = () => ctx.relay.snapshot()?.session;
   const store = createStore(session);
-  const agentSession = (client) => (ctx.agents.relay?.(client?.key)?.snapshot() ?? ctx.relay.snapshot())?.session;
+  // Agent-Werkzeuge lesen und signieren als der Agent selbst (client.query/client.publish).
+  // ctx.agents.relay(key) ist die Verbindung des Besitzers und würde mit dessen Schlüssel signieren.
+  const agentSession = (client) => {
+    if (!client?.publish || !client?.query) return (ctx.agents.relay?.(client?.key)?.snapshot() ?? ctx.relay.snapshot())?.session;
+    const owner = ctx.relay.snapshot()?.session;
+    const post = (channel, text, root) => client.publish({ kind: 9, created_at: Math.floor(Date.now() / 1000), content: text,
+      tags: [["h", channel], ...(root ? [["e", root, "", "reply"]] : [])] });
+    return {
+      viewer: client.pubkey,
+      channels: owner?.channels,
+      profiles: owner?.profiles,
+      snapshotRead: (filters) => client.query(filters),
+      configArtifactWriter: { sign: async (t) => t, publish: (t) => client.publish(t) },
+      messages: { send: (c, text) => post(c, text), reply: (c, root, text) => post(c, text, root) },
+    };
+  };
   const agentStore = (client) => createStore(() => agentSession(client));
   const Markdown = ctx.conversation?.ui?.Markdown;
 
