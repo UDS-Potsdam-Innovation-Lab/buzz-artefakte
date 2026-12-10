@@ -1,0 +1,10 @@
+{
+  "name": "uds-slides",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "pptxgenjs": "^4.0.1"
+  }
+}

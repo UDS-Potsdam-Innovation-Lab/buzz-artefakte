@@ -281,10 +281,11 @@ export function buzzKit(ctx) {
   };
 
   // Kachel wie die Doc-Vorschau: Papier mit Icon und Titel, darunter Titel und Kanal · Zeit.
-  function Tile({ title, meta, icon, onOpen }) {
+  // thumb (optional): eigene Vorschau statt des Papiers (z. B. erste Folie).
+  function Tile({ title, meta, icon, onOpen, thumb }) {
     return h("li", null,
       h("button", { type: "button", className: "uds-tile", "aria-label": title, "aria-description": meta, onClick: onOpen },
-        h("svg", { className: "uds-thumb", viewBox: "0 0 240 150", "aria-hidden": "true" },
+        thumb ? h("span", { className: "uds-thumb", "aria-hidden": "true" }, thumb) : h("svg", { className: "uds-thumb", viewBox: "0 0 240 150", "aria-hidden": "true" },
           h("path", { className: "uds-paper", d: "M22 149V48a18 18 0 0 1 18-18h160a18 18 0 0 1 18 18v101Z" }),
           h("foreignObject", { x: 40, y: 50, width: 160, height: 99, overflow: "hidden" },
             h("div", { className: "uds-thumb-text" },
@@ -330,7 +331,7 @@ export function buzzKit(ctx) {
           h("ul", { className: "uds-grid", "aria-label": opts.title, "aria-busy": loading || undefined },
             query ? null : h("li", null, h("button", { type: "button", className: "uds-tile uds-new", "aria-label": opts.placeholder, title: opts.placeholder, onClick: () => setCreating(true) }, h(Svg, { name: "plus", size: 20 }))),
             ...visible.map((b) => h(Tile, {
-              key: b.channel + "/" + b.id, title: b.title, icon: opts.icon,
+              key: b.channel + "/" + b.id, title: b.title, icon: opts.icon, thumb: opts.thumb?.(b),
               meta: [label(find(b.channel)) || "#" + b.channel.slice(0, 8), when(b.updatedAt)].join(" · "),
               onOpen: () => setOpen({ channel: b.channel, id: b.id }),
             }))),
