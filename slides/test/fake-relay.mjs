@@ -13,7 +13,14 @@ export function fakeRelay() {
     async snapshotRead(filters) {
       let out = [];
       for (const f of filters) {
-        let hits = events.filter((e) => match(e, f));
+        // Wie der echte Relay: System-Kanäle nur mit Opt-in "#t": ["system"] oder "#P"; "#P" ist kein Tag-Filter.
+        const { "#P": members, ...rest } = f;
+        let hits = events.filter((e) => match(e, rest));
+        if (f.kinds?.includes(39000) && !f["#d"]) {
+          const optIn = f["#t"]?.includes("system") || members;
+          hits = hits.filter((e) => optIn || !e.tags.some((t) => t[0] === "t" && t[1] === "system"));
+          if (members) hits = hits.filter((e) => members.some((m) => rolesOf(tag(e, "d"))[m]));
+        }
         if (f.kinds?.includes(45010)) {
           hits = hits.filter((e) => rolesOf(tag(e, "h"))[viewer]);
           if (f.artifact === "current") { const by = new Map(); for (const e of hits) by.set(tag(e, "d"), e); hits = [...by.values()]; }

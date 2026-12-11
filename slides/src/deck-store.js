@@ -12,6 +12,7 @@ export const LABEL = "uds.slides";
 const MAX_CONTENT = 60_000;
 const MAX_TITLE = 200;
 const PAGE = 100;
+const META_PAGE = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PUBKEY = /^[0-9a-f]{64}$/;
 const KNOWN = new Set(["ar", "d", "h", "type", "title", "op", "prev", "auth", "slides", "template", "creator", "via"]);
@@ -148,8 +149,24 @@ export function createDeckStore(getSession) {
   async function storageChannels(signal) {
     const s = session();
     if (!s.relayAuthor) throw new Error("Nicht mit der Community verbunden.");
-    const meta = await read([{ kinds: [39000], authors: [s.relayAuthor], "#t": [LABEL], limit: 500 }], signal);
-    return [...new Set(meta.filter((e) => e.tags.some((t) => t[0] === "t" && t[1] === LABEL)).map((e) => tag(e, "d")).filter((c) => UUID.test(c ?? "")))];
+    // Der Relay liefert System-Kanäle nur mit ausdrücklichem Opt-in "#t": ["system"] (wie Docs);
+    // eine Abfrage nur nach dem Label "uds.slides" findet sie nie. Deshalb alle System-Kanäle seitenweise
+    // lesen und hier nach dem Label filtern.
+    const found = new Map();
+    let until;
+    for (let page = 0; page < 20; page++) {
+      const meta = await read([{ kinds: [39000], authors: [s.relayAuthor], "#t": ["system"], limit: META_PAGE, ...(until === undefined ? {} : { until }) }], signal);
+      for (const e of meta) {
+        const ch = tag(e, "d");
+        if (!UUID.test(ch ?? "") || !e.tags.some((t) => t[0] === "t" && t[1] === LABEL)) continue;
+        if (!found.has(ch) || found.get(ch).created_at < e.created_at) found.set(ch, e);
+      }
+      if (meta.length < META_PAGE) break;
+      const oldest = Math.min(...meta.map((e) => e.created_at));
+      if (until !== undefined && oldest >= until) break;
+      until = oldest;
+    }
+    return [...found.keys()];
   }
   async function list({ trash = false } = {}, signal) {
     const channels = await storageChannels(signal);
@@ -173,7 +190,7 @@ export function createDeckStore(getSession) {
     const s = session();
     if (!UUID.test(id)) throw new Error("Ungültige Foliensatz-ID.");
     if (!s.channelCreation?.create) throw new Error("Diese Community kann keine privaten Foliensätze anlegen (Kanal-Labels fehlen).");
-    const found = await read([{ kinds: [39000], authors: [s.relayAuthor], "#t": [deckLabel(id)], limit: 2 }], signal);
+    const found = await read([{ kinds: [39000], authors: [s.relayAuthor], "#P": [s.viewer], "#t": [deckLabel(id)], limit: 2, consistency: "strong" }], signal);
     if (found.length > 1) throw new Error("Mehrere Speicher für diesen Foliensatz gefunden.");
     let channel = found[0] ? tag(found[0], "d") : undefined;
     if (channel) {
