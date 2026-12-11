@@ -29,6 +29,9 @@ Hast du keinen Zugriff, sag das im Chat; die Besitzer:in teilt den Foliensatz da
 ## Gute Folien
 Eine Aussage pro Folie, kurze Texte (Grenzen aus dem Schema einhalten, sonst läuft Text über), Details in notes. Icons sind Phosphor-Namen (rocket, users, chart-line, lightbulb, check-circle, …). Bilder nur als Adresse; ohne Bild bleibt der Platzhalter.
 
+## Besprechung im Foliensatz
+Jeder Foliensatz hat einen Reiter „Besprechung“: einen Chat im privaten Speicher-Kanal des Foliensatzes. Erwähnt dich dort jemand, enthält die Nachricht den Foliensatz-Link und ggf. „Betrifft Folie N“. Antworte mit send in genau diesem Kanal (dem der Nachricht), nicht im Haupt-Chat. Änderungen machst du wie oben mit slides_get/slides_update.
+
 ## Konflikte
 Ändern andere gleichzeitig andere Folien, bleiben deren Änderungen erhalten. Bei Fehlern slides_get neu lesen und erneut versuchen.`;
 

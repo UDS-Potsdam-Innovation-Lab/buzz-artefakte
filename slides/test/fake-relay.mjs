@@ -21,6 +21,7 @@ export function fakeRelay() {
           hits = hits.filter((e) => optIn || !e.tags.some((t) => t[0] === "t" && t[1] === "system"));
           if (members) hits = hits.filter((e) => members.some((m) => rolesOf(tag(e, "d"))[m]));
         }
+        if (f.kinds?.includes(9)) hits = hits.filter((e) => e.kind !== 9 || rolesOf(tag(e, "h"))[viewer]);
         if (f.kinds?.includes(45010)) {
           hits = hits.filter((e) => rolesOf(tag(e, "h"))[viewer]);
           if (f.artifact === "current") { const by = new Map(); for (const e of hits) by.set(tag(e, "d"), e); hits = [...by.values()]; }
@@ -44,7 +45,15 @@ export function fakeRelay() {
     channelCreation: { async create(input) { const ch = crypto.randomUUID(); meta(ch, input.labels); roster(ch, { [viewer]: "owner" }); return ch; } },
     memberAdditions: { async add(ch, key) { roster(ch, { ...rolesOf(ch), [key]: "member" }); } },
     memberAdministration: { async run(ch, c) { const r = { ...rolesOf(ch) }; if (c.role === "remove") delete r[c.pubkey]; else r[c.pubkey] = c.role; roster(ch, r); } },
-    outbox: { supports: () => true, send(e) { const ch = tag(e, "h"); roster(ch, { ...rolesOf(ch), [tag(e, "p")]: tag(e, "role") }); return "x"; } },
+    outbox: { supports: () => true, send(e) {
+      const ch = tag(e, "h");
+      if (e.kind === 9) {
+        const role = rolesOf(ch)[viewer];
+        if (!role || role === "guest") throw new Error("restricted: not allowed");
+        const ev = { ...e, id: "k" + n++, pubkey: viewer, created_at: 1000 + n }; push(ev); return ev.id;
+      }
+      roster(ch, { ...rolesOf(ch), [tag(e, "p")]: tag(e, "role") }); return "x";
+    } },
     channelWrites: { async delivered() {} },
     artifacts: {
       follow(channels, listener) {

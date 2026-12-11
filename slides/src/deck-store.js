@@ -6,6 +6,9 @@
 //   {v:2, template, slides:[{id, layout, ui, notes}]}; Revisionen über prev, Verlauf über artifact:"history",
 //   Löschen = op "delete" (Papierkorb), Wiederherstellen = neue Revision mit altem Inhalt.
 
+import { PRESENCE_TYPE, createPresenceWriter } from "./presence.js";
+import { discussionMessage } from "./discussion.js";
+
 export const KIND = 45010;
 export const TYPE = "uds.slides.presentation";
 export const LABEL = "uds.slides";
@@ -294,7 +297,37 @@ export function createDeckStore(getSession) {
     return after;
   }
 
-  return { list, get, create, save, trash, restore, history, revision, sharing, share, storageChannels };
+  // ---------- Anwesenheit (siehe presence.js) ----------
+  async function readPresence(d, signal) {
+    return read([{ kinds: [KIND], "#h": [d.channel], "#type": [PRESENCE_TYPE], "#deck": [d.id], artifact: "current", limit: PAGE }], signal);
+  }
+  function presenceWriter(d) {
+    const s = session();
+    return createPresenceWriter({
+      channel: d.channel, deckId: d.id, viewer: s.viewer,
+      signWrite: (tags, content) => sign(tags, content),
+      readHead: async (pd) => {
+        const events = await read([{ kinds: [KIND], "#h": [d.channel], "#d": [pd], artifact: "head", limit: 2 }]);
+        return events.filter((e) => e.pubkey === s.viewer).sort((a, b) => b.created_at - a.created_at)[0] ?? null;
+      },
+    });
+  }
+
+  // ---------- Besprechung (siehe discussion.js) ----------
+  async function readDiscussion(d, signal) {
+    return read([{ kinds: [9, 5], "#h": [d.channel], limit: 300 }], signal);
+  }
+  /** Schickt eine Nachricht in den Speicher-Kanal; liefert die Event-id. */
+  async function sendDiscussion(d, { text, slide, agents, context } = {}) {
+    const s = session();
+    const event = discussionMessage({ channel: d.channel, text, slide, agents, context });
+    if (!s.outbox?.supports?.(9)) throw new Error("Nachrichten sind auf dieser Verbindung nicht möglich.");
+    const id = s.outbox.send(event);
+    await s.channelWrites?.delivered?.(id);
+    return id;
+  }
+
+  return { list, get, create, save, trash, restore, history, revision, sharing, share, storageChannels, readPresence, presenceWriter, readDiscussion, sendDiscussion };
 }
 
 // Drei-Wege-Zusammenführung auf Folienebene: base = Stand beim Öffnen, theirs = Relay, mine = meine Fassung.

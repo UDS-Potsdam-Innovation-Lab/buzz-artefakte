@@ -13,6 +13,8 @@ import { captureSlide } from "./presenton/capture";
 import { listTemplates, loadTemplate } from "./presenton/assets";
 import { insertElement, makeElement, themeOf } from "./insert.js";
 import { prepareImage } from "./image-prep.js";
+import { mergePresence, activePeople, peopleBySlide, editorsOf, HEARTBEAT, EDIT_IDLE } from "./presence.js";
+import { discussionOf, slideLabel, unreadCount } from "./discussion.js";
 
 export const TEMPLATE_BASE = "https://raw.githubusercontent.com/janrenz/buzz-folien-vorlagen/main";
 const PLUGIN = "uds.slides";
@@ -626,6 +628,144 @@ export function setupV2(ctx, kit, getSession) {
 
   // ---------- Editor ----------
   // compact: neben dem Chat (ohne Zurück); onTitle meldet den Titel für den Tab.
+  // ---------- Zusammenarbeit: Anwesenheit, weiche Sperre, Besprechung ----------
+  function Faces({ keys, max = 4, label }) {
+    const profiles = useProfiles(keys);
+    if (!keys.length) return null;
+    const shown = keys.slice(0, max);
+    const names = keys.map((k) => person(profiles, k).name);
+    return h("span", { className: "uds-sl-faces", title: label ? `${label}: ${names.join(", ")}` : names.join(", "), "aria-label": label ? `${label}: ${names.join(", ")}` : names.join(", ") },
+      ...shown.map((k) => { const p = person(profiles, k);
+        return ui?.Avatar ? h("span", { key: k, className: "uds-sl-face" }, h(ui.Avatar, { src: p.picture, alt: "", fallback: p.name, size: "compact", shape: p.isAgent ? "squircle" : "circle" }))
+          : h("span", { key: k, className: "uds-sl-face uds-sl-avatar", "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()); }),
+      keys.length > max ? h("span", { className: "uds-sl-face uds-sl-more text-caption" }, `+${keys.length - max}`) : null);
+  }
+  function LockNames({ keys }) {
+    const profiles = useProfiles(keys);
+    const names = keys.map((k) => person(profiles, k).name);
+    return names.length > 1 ? names.slice(0, -1).join(", ") + " und " + names.at(-1) : names[0] ?? "";
+  }
+  /** Andere Personen im Foliensatz (aus den Anwesenheits-Artefakten) und das Schreiben der eigenen. */
+  function usePresence(d, slideId, editing, canWrite) {
+    const [table, setTable] = React.useState(() => new Map());
+    const [, tick] = React.useReducer((x) => x + 1, 0);
+    const writer = React.useRef(null);
+    const want = React.useRef({ slide: slideId, state: editing ? "edit" : "view" });
+    want.current = { slide: slideId ?? "", state: editing ? "edit" : "view" };
+    const key = d ? `${d.channel}:${d.id}` : "";
+    React.useEffect(() => {
+      if (!d) return undefined;
+      const ac = new AbortController();
+      store.readPresence(d, ac.signal).then((events) => setTable((t) => mergePresence(t, events, d.id))).catch(() => {});
+      const iv = setInterval(tick, 20_000);
+      return () => { ac.abort(); clearInterval(iv); };
+    }, [key]);
+    React.useEffect(() => {
+      if (!d || !canWrite) return undefined;
+      let w;
+      try { w = store.presenceWriter(d); } catch { return undefined; }
+      writer.current = w;
+      const put = (force) => { const x = want.current; void w.set(x.slide, x.state, { force }).catch(() => {}); };
+      put(true);
+      const beat = setInterval(() => { if (document.visibilityState !== "hidden") put(true); }, HEARTBEAT);
+      const leave = () => { void w.set(want.current.slide, "left", { force: true }).catch(() => {}); };
+      const vis = () => { if (document.visibilityState === "visible") put(true); };
+      addEventListener("pagehide", leave);
+      document.addEventListener("visibilitychange", vis);
+      return () => { clearInterval(beat); removeEventListener("pagehide", leave); document.removeEventListener("visibilitychange", vis); leave(); writer.current = null; };
+    }, [key, canWrite]);
+    // Folienwechsel und Beginn/Ende des Bearbeitens kurz entprellt schreiben.
+    React.useEffect(() => {
+      const w = writer.current;
+      if (!w) return undefined;
+      const t = setTimeout(() => { void w.set(want.current.slide, want.current.state).catch(() => {}); }, 1500);
+      return () => clearTimeout(t);
+    }, [slideId, editing]);
+    const accept = React.useCallback((events) => { if (d) setTable((t) => mergePresence(t, events, d.id)); }, [key]);
+    return { table, accept };
+  }
+
+  const SEEN_KEY = "uds-slides-discussion-seen.v1";
+  const readSeen = (k) => { try { return Number(JSON.parse(localStorage.getItem(SEEN_KEY) || "{}")[k]) || 0; } catch { return 0; } };
+  const writeSeen = (k, at) => { try { const all = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}"); all[k] = at; localStorage.setItem(SEEN_KEY, JSON.stringify(all)); } catch { /* egal */ } };
+  /** Nachrichten im Speicher-Kanal: erstes Lesen, live über subscribeLive (wenn der Host den Kanal führt), sonst alle 15 s. */
+  function useDiscussion(d) {
+    const [messages, setMessages] = React.useState(null);
+    const [error, setError] = React.useState("");
+    const key = d ? `${d.channel}:${d.id}` : "";
+    const load = React.useCallback(async (signal) => {
+      if (!d) return;
+      try { setMessages(discussionOf(await store.readDiscussion(d, signal), d.channel)); setError(""); }
+      catch (e) { if (!signal?.aborted) setError(errText(e)); }
+    }, [key]);
+    React.useEffect(() => {
+      if (!d) return undefined;
+      const ac = new AbortController();
+      void load(ac.signal);
+      const poll = setInterval(() => { if (document.visibilityState !== "hidden") void load(ac.signal); }, 15_000);
+      let off = () => {};
+      try {
+        const sub = getSession()?.subscribeLive;
+        if (sub) off = sub((batch) => {
+          const list = Array.isArray(batch) ? batch : batch?.events ?? (batch?.event ? [batch.event] : []);
+          if (list.some((x) => { const e = x?.event ?? x; return (e?.kind === 9 || e?.kind === 5) && tagOf(e, "h") === d.channel; })) void load(ac.signal);
+        }) ?? off;
+      } catch { /* nur Abfragen */ }
+      return () => { ac.abort(); clearInterval(poll); off(); };
+    }, [key]);
+    return { messages, error, reload: () => load() };
+  }
+  const CONTEXT_TAIL = /\n\nBetrifft [^\n]*\]\(buzz:\/\/plugin[^)]*\)\.?$/;
+  function Discussion({ d, slides, slideId, slideNo, canWrite, members, discussion, onJump, active }) {
+    const s = getSession();
+    const [text, setText] = React.useState("");
+    const [onSlide, setOnSlide] = React.useState(false);
+    const [agent, setAgent] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [err, setErr] = React.useState("");
+    const listRef = React.useRef(null);
+    const { messages, error, reload } = discussion;
+    const keys = [...new Set([...(messages ?? []).map((m) => m.pubkey), ...members])];
+    const profiles = useProfiles(keys);
+    const agents = agentsIn(members, profiles, s?.viewer);
+    const last = messages?.at(-1)?.at ?? 0;
+    React.useEffect(() => { if (active && last) writeSeen(`${d.channel}:${d.id}`, last); }, [active, last]);
+    React.useEffect(() => { const el = listRef.current; if (el) el.scrollTop = el.scrollHeight; }, [messages?.length, active]);
+    const send = async (e) => {
+      e?.preventDefault?.();
+      if (!text.trim() || busy) return;
+      setBusy(true); setErr("");
+      try {
+        const chosen = agents.find((a) => a.pubkey === agent);
+        const ref = onSlide && slideId ? `Folie ${slideNo} von ${slides.length}` : `den Foliensatz (${slides.length} Folien)`;
+        await store.sendDiscussion(d, { text, slide: onSlide ? slideId : undefined, agents: chosen ? [chosen] : [],
+          context: `Betrifft ${ref} in [🖼 ${String(d.title).replace(/[\\[\]]/g, "\\$&")}](${presentationLink(d)}).` });
+        setText(""); setAgent("");
+        await reload();
+      } catch (x) { setErr(errText(x)); } finally { setBusy(false); }
+    };
+    return h("section", { className: "uds-sl-talk", "aria-label": "Besprechung" },
+      h("div", { ref: listRef, className: "uds-sl-talk-list", role: "log", "aria-live": "polite" },
+        messages === null ? h("p", { className: "text-caption text-subtle", role: "status" }, error || "Besprechung lädt …")
+          : !messages.length ? h("p", { className: "text-caption text-subtle" }, "Noch keine Nachrichten. Fragen, Ideen und Absprachen zu diesem Foliensatz gehören hierher; nur Personen mit Zugriff sehen sie.")
+          : messages.map((m) => h("article", { key: m.id, className: "uds-sl-msg", "data-mine": m.pubkey === s?.viewer ? "" : undefined },
+            h("header", { className: "text-caption text-secondary" }, h(Author, { pk: m.pubkey }), " · ", h(Time, { sec: m.at }),
+              m.slide ? h("button", { type: "button", className: "uds-sl-chip", onClick: () => onJump(m.slide), title: "Zur Folie springen" }, slideLabel(slides, m.slide)) : null),
+            h("p", { className: "text-body-sm uds-sl-msg-text" }, m.text.replace(CONTEXT_TAIL, ""))))),
+      error && messages ? h("p", { className: "uds-error text-caption", role: "alert" }, error) : null,
+      canWrite ? h("form", { className: "uds-sl-talk-form", onSubmit: send },
+        h("textarea", { rows: 3, value: text, placeholder: "Nachricht an alle mit Zugriff …", "aria-label": "Nachricht", disabled: busy,
+          onChange: (e) => setText(e.target.value),
+          onKeyDown: (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } } }),
+        h("div", { className: "uds-sl-row" },
+          h("label", { className: "uds-sl-check text-caption" }, h("input", { type: "checkbox", checked: onSlide, disabled: !slideId, onChange: (e) => setOnSlide(e.target.checked) }), ` Zu Folie ${slideNo || ""}`),
+          agents.length ? h("select", { "aria-label": "Agent erwähnen", value: agent, onChange: (e) => setAgent(e.target.value) },
+            h("option", { value: "" }, "Ohne Agent"), ...agents.map((a) => h("option", { key: a.pubkey, value: a.pubkey }, "@" + a.name))) : null,
+          h(Btn, { type: "submit", size: "sm", variant: "prominent", loading: busy, disabled: !text.trim() }, "Senden")),
+        err ? h("p", { className: "uds-error text-caption", role: "alert" }, err) : null)
+        : h("p", { className: "text-caption text-subtle" }, "Du kannst diesen Foliensatz nur lesen."));
+  }
+
   function Editor({ channel, id, onBack, compact = false, onTitle, chatChannel }) {
     const [d, setD] = React.useState(null);
     const [error, setError] = React.useState("");
@@ -676,7 +816,8 @@ export function setupV2(ctx, kit, getSession) {
     const interrupted = useLiveInterrupted();
     const canEdit = !revoked && !!me && me !== "read" && !d?.deleted;
 
-    const loadSharing = React.useCallback((signal) => store.sharing({ channel, id }, signal).then((s) => { setMe(s.me ?? "read"); setShareOk(!!s.canShare); }).catch(() => setMe((m) => m ?? "read")), [channel, id]);
+    const [members, setMembers] = React.useState([]);
+    const loadSharing = React.useCallback((signal) => store.sharing({ channel, id }, signal).then((s) => { setMe(s.me ?? "read"); setShareOk(!!s.canShare); setMembers(Object.keys(s.roles ?? {})); }).catch(() => setMe((m) => m ?? "read")), [channel, id]);
     const refresh = React.useCallback(async () => {
       try {
         const fresh = await store.get(channel, id);
@@ -706,8 +847,17 @@ export function setupV2(ctx, kit, getSession) {
       return () => ac.abort();
     }, [channel, id]);
     React.useEffect(() => { if (d) onTitle?.(d.title); }, [d?.title]);
+    // Anwesenheit: welche Folie ich gerade offen habe und ob ich sie gerade bearbeite (für die weiche Sperre der anderen).
+    const [editMark, setEditMark] = React.useState({ slide: "", at: 0 });
+    const curSlideId = d?.deck?.slides?.[Math.min(cur, Math.max(0, (d?.deck?.slides?.length ?? 1) - 1))]?.id ?? "";
+    const editingNow = !!curSlideId && editMark.slide === curSlideId && Date.now() - editMark.at < EDIT_IDLE;
+    const presence = usePresence(d, curSlideId, editingNow, canEdit);
+    const discussion = useDiscussion(d);
+    const [sideTab, setSideTab] = React.useState("slide");
+    const [override, setOverride] = React.useState(() => new Set());
     // Live wie Docs: neue Revisionen anderer übernehmen, Rollenänderungen sofort anwenden.
     useFollow([channel], (events) => {
+      presence.accept(events);
       if (events.some((e) => e.kind === 45010 && tagOf(e, "d") === id && !mine.current.has(e.id) && e.id !== latest.current?.revision)) void refresh();
       if (events.some((e) => e.kind === 39002 || e.kind === 39000)) void loadSharing();
     }, () => { setRevoked(true); setError("Dein Zugriff auf diesen Foliensatz wurde entfernt."); });
@@ -733,6 +883,7 @@ export function setupV2(ctx, kit, getSession) {
     }, [channel, id]);
     React.useEffect(() => () => { void flush(); }, [flush]);
     const change = (fn, title, kind = "edit") => {
+      if (kind === "edit" && title === undefined && curSlideId) { const now = Date.now(); if (editMark.slide !== curSlideId || now - editMark.at > 10_000) setEditMark({ slide: curSlideId, at: now }); }
       setD((prev) => {
         const deck = cleanDeck(fn(structuredClone(prev.deck)));
         if (kind && JSON.stringify(deck) !== JSON.stringify(prev.deck)) { hist.current.record(prev.deck, kind); queueMicrotask(histTick); }
@@ -776,6 +927,13 @@ export function setupV2(ctx, kit, getSession) {
     const slides = d.deck.slides;
     const at = Math.min(cur, Math.max(0, slides.length - 1));
     const slide = slides[at];
+    const viewer = getSession()?.viewer;
+    const others = activePeople(presence.table, viewer);
+    const bySlide = peopleBySlide(presence.table, viewer);
+    const lockers = editorsOf(presence.table, viewer, slide?.id);
+    const locked = canEdit && !!slide && lockers.length > 0 && !override.has(slide.id);
+    const slideEdit = canEdit && !locked;
+    const unread = discussion.messages && sideTab !== "talk" ? unreadCount(discussion.messages, viewer, readSeen(`${d.channel}:${d.id}`)) : 0;
     const scale = stageW ? Math.min((stageW - 48) / SLIDE_W, 1) : 0;
     const picked = (() => { const ok = sel.filter((x) => slides.some((s) => s.id === x)); return ok.length && slide && ok.includes(slide.id) ? ok : slide ? [slide.id] : []; })();
     const goTo = (id) => { const k = d.deck.slides.findIndex((s) => s.id === id); if (k >= 0) setCur(k); };
@@ -847,6 +1005,7 @@ export function setupV2(ctx, kit, getSession) {
             h(Author, { pk: d.editor }), " · ",
             h("span", { role: "status" }, byline && byline !== "Gespeichert" ? byline : h(React.Fragment, null, "Gespeichert ", h(Time, { sec: d.updatedAt }))))),
         h("div", { className: "uds-sl-actions" },
+          others.length ? h(Faces, { keys: others.map((p) => p.pubkey), label: "Gerade im Foliensatz" }) : null,
           interrupted ? h(kit.IconBtn, { icon: "refresh", label: "Foliensatz neu laden", onClick: () => { void refresh(); void loadSharing(); } }) : null,
           canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "undo" }), label: "Rückgängig (Befehl+Z)", disabled: !hist.current.canUndo, onClick: () => travel(-1) }) : null,
           canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "redo" }), label: "Wiederholen (Umschalt+Befehl+Z)", disabled: !hist.current.canRedo, onClick: () => travel(1) }) : null,
@@ -875,28 +1034,39 @@ export function setupV2(ctx, kit, getSession) {
             onDragLeave: canEdit ? () => setDrop((x) => (x && x.k === k ? null : x)) : undefined,
             onDrop: canEdit ? (e) => { if (!dragIds.current) return; e.preventDefault(); dropTo(dropAt(e, k)); } : undefined,
             onDragEnd: () => { dragIds.current = null; setDrop(null); } },
-            h("span", null, k + 1), h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 140 / SLIDE_W }))),
+            h("span", null, k + 1), h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 140 / SLIDE_W }),
+            bySlide.has(s.id) ? h("span", { className: "uds-sl-thumb-faces" }, h(Faces, { keys: bySlide.get(s.id).map((p) => p.pubkey), max: 2, label: `Auf Folie ${k + 1}` })) : null)),
           canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null,
           canEdit && picked.length > 1 ? h("p", { className: "text-caption text-subtle", role: "status" }, `${picked.length} Folien ausgewählt`) : null,
           canEdit ? h("p", { id: "uds-sl-rail-help", className: "uds-sr-only" }, "Ziehen zum Umsortieren. Umschalt- oder Befehlstaste für Mehrfachauswahl. Befehl+D dupliziert, Entf löscht, Wahl+Pfeil verschiebt, Befehl+Z macht rückgängig.") : null),
         h("div", { className: "uds-sl-center" },
         canEdit ? h(AiBar, { d, slideNo: slide ? at + 1 : 0, chatChannel, canShare: shareOk }) : null,
-        canEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
+        locked ? h("div", { className: "uds-sl-notice uds-sl-lock text-body-sm", role: "status" },
+          h(Faces, { keys: lockers.map((p) => p.pubkey), max: 3 }),
+          h("span", null, h(LockNames, { keys: lockers.map((p) => p.pubkey) }), lockers.length > 1 ? " bearbeiten diese Folie gerade. " : " bearbeitet diese Folie gerade. ", "Damit ihr euch nicht überschreibt, ist sie für dich gesperrt."),
+          h(Btn, { size: "sm", onClick: () => setOverride((o) => new Set(o).add(slide.id)) }, "Trotzdem bearbeiten")) : null,
+        slideEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
           onInsert: (el) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = insertElement(s.ui, el); return deck; }) }) : null,
         h("div", { ref: stageRef, className: "uds-sl-stage" },
-          slide && scale ? h(PSlide, { key: slide.id, template: d.deck.template, channel: d.channel, slide, scale, edit: canEdit,
+          slide && scale ? h(PSlide, { key: slide.id + (slideEdit ? ":e" : ":v"), template: d.deck.template, channel: d.channel, slide, scale, edit: slideEdit,
             onChange: (ui2) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = ui2; return deck; }) })
             : !slides.length ? h(kit.EmptyState, { title: "Noch keine Folien", description: canEdit ? "Füge links eine Folie hinzu." : "" }) : null)),
-        h("aside", { className: "uds-sl-side", "aria-label": "Folie" },
-          slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", readOnly: !canEdit,
+        h("aside", { className: "uds-sl-side", "aria-label": sideTab === "talk" ? "Besprechung" : "Folie" },
+          h("div", { className: "uds-sl-tabs", role: "tablist", "aria-label": "Seitenleiste" },
+            h("button", { type: "button", role: "tab", id: "uds-sl-tab-slide", "aria-selected": sideTab === "slide", onClick: () => setSideTab("slide") }, "Folie"),
+            h("button", { type: "button", role: "tab", id: "uds-sl-tab-talk", "aria-selected": sideTab === "talk", onClick: () => setSideTab("talk") }, "Besprechung",
+              unread ? h("span", { className: "uds-sl-badge", "aria-label": `${unread} neu` }, unread > 9 ? "9+" : String(unread)) : null)),
+          sideTab === "talk" ? h(Discussion, { d, slides, slideId: slide?.id, slideNo: slide ? at + 1 : 0, canWrite: !!me && me !== "read" && !revoked, members, discussion, active: true,
+            onJump: (sid) => { const k = slides.findIndex((x) => x.id === sid); if (k >= 0) { setCur(k); setSel([sid]); } } }) : null,
+          sideTab === "slide" && slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", readOnly: !slideEdit,
             onChange: (e) => { const v = e.target.value; change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.notes = v; return deck; }); } })) : null,
-          slide && canEdit ? h("div", { className: "uds-sl-row" },
+          sideTab === "slide" && slide && canEdit ? h("div", { className: "uds-sl-row" },
             h(Btn, { size: "sm", disabled: slides.findIndex((s) => picked.includes(s.id)) === 0, title: "Wahl+Pfeil nach oben", onClick: () => nudge(-1) }, "Nach oben"),
             h(Btn, { size: "sm", disabled: slides.findLastIndex((s) => picked.includes(s.id)) === slides.length - 1, title: "Wahl+Pfeil nach unten", onClick: () => nudge(1) }, "Nach unten"),
             h(Btn, { size: "sm", title: "Befehl+D", onClick: duplicate }, "Duplizieren"),
             picked.length === 1 ? h(Btn, { size: "sm", onClick: () => setDialog("relayout") }, "Layout wechseln") : null,
             h(Btn, { size: "sm", variant: "destructive", title: "Entf", onClick: remove }, picked.length > 1 ? `${picked.length} Folien löschen` : "Folie löschen")) : null,
-          h("p", { className: "text-caption text-subtle" }, `Vorlage: ${d.deck.template} · ${slides.length} Folien · #${d.shortId}`))),
+          sideTab === "slide" ? h("p", { className: "text-caption text-subtle" }, `Vorlage: ${d.deck.template} · ${slides.length} Folien · #${d.shortId}`) : null)),
       dialog === "relayout" && slide ? h(LayoutPicker, { template: d.deck.template, current: slide, onClose: () => setDialog(null), onPick: (l, from) => {
         setDialog(null);
         if (l.id === slide.layout) return;
@@ -1077,6 +1247,29 @@ export const V2_CSS = `
 .uds-sl-card{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;max-width:520px;padding:var(--space-3);border:1px solid var(--border-standard);border-radius:var(--radius-card,10px);background:var(--surface-panel,transparent)}
 .uds-sl-card:hover{background:var(--affordance-subtle)}
 .uds-sl-card .uds-sl-host{border-radius:6px;outline:1px solid var(--border-standard);pointer-events:none}
+.uds-sl-v2 .uds-sl-thumb{position:relative}
+.uds-sl-thumb-faces{position:absolute;inset-block-end:6px;inset-inline-end:6px;pointer-events:none}
+.uds-sl-faces{display:inline-flex;align-items:center}
+.uds-sl-face{display:inline-flex;border-radius:50%;box-shadow:0 0 0 2px var(--surface-panel,var(--background,#fff))}
+.uds-sl-face+.uds-sl-face{margin-inline-start:-6px}
+.uds-sl-more{min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;justify-content:center;align-items:center;border-radius:10px;background:var(--affordance-subtle)}
+.uds-sl-lock{margin:0 0 var(--space-2)}
+.uds-sl-tabs{display:flex;gap:var(--space-1);border-block-end:1px solid var(--border-standard);margin:calc(var(--space-2) * -1) 0 0}
+.uds-sl-tabs button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;font-size:var(--text-body-sm,13px);color:var(--text-secondary);border-block-end:2px solid transparent;margin-block-end:-1px}
+.uds-sl-tabs button[aria-selected=true]{color:var(--text-standard);border-block-end-color:var(--affordance-accent-prominent);font-weight:600}
+.uds-sl-tabs button:focus-visible{outline:2px solid var(--affordance-accent-prominent);border-radius:4px}
+.uds-sl-badge{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;display:inline-grid;place-items:center;font-size:11px;font-weight:600;color:var(--text-on-accent,#fff);background:var(--affordance-accent-prominent)}
+.uds-sl-talk{display:flex;flex-direction:column;gap:var(--space-2);min-height:0;flex:1}
+.uds-sl-talk-list{flex:1;min-height:120px;overflow:auto;display:flex;flex-direction:column;gap:var(--space-3)}
+.uds-sl-msg{display:flex;flex-direction:column;gap:2px}
+.uds-sl-msg header{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.uds-sl-msg-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.uds-sl-msg[data-mine] .uds-sl-msg-text{color:var(--text-standard)}
+.uds-sl-chip{all:unset;cursor:pointer;font-size:11px;padding:0 6px;border-radius:9px;background:var(--affordance-subtle);color:var(--text-secondary)}
+.uds-sl-chip:hover,.uds-sl-chip:focus-visible{background:var(--affordance-subtle-hover);outline:none}
+.uds-sl-talk-form{display:flex;flex-direction:column;gap:var(--space-2)}
+.uds-sl-talk-form .uds-sl-row{align-items:center}
+.uds-sl-check{display:inline-flex;align-items:center;gap:4px;margin-inline-end:auto}
 .uds-sl-v2{container-type:inline-size}
 @container (max-width: 720px){
   .uds-sl-editor{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto minmax(240px,1fr) auto}
