@@ -24,7 +24,14 @@
       "size": 67586,
       "sha256": "b37a074fc240da403382d3d14f8736283adcae70bdb9598b7aff1409b8e2c5ec",
       "version": "2026-12-11T09:33:26.029Z"
+    },
+    "uds.slides": {
+      "file": "uds.slides.js",
+      "size": 2836508,
+      "sha256": "4d42e3da4826b020ba237104191c75c9971206b6b1d737af4870101102d73c28",
+      "version": "2026-12-11T09:42:39.357Z",
+      "minHost": 2
     }
   },
-  "updated": "2026-12-11T09:33:26.029Z"
+  "updated": "2026-12-11T09:42:39.383Z"
 }
