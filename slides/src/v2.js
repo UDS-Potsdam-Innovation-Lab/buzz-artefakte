@@ -14,7 +14,6 @@ import { captureSlide } from "./presenton/capture";
 import { listTemplates, loadTemplate } from "./presenton/assets";
 import { insertElement, makeElement, themeOf } from "./insert.js";
 import { prepareImage } from "./image-prep.js";
-import { mergePresence, activePeople, peopleBySlide, editorsOf, HEARTBEAT, EDIT_IDLE } from "./presence.js";
 import { discussionOf, slideLabel, unreadCount } from "./discussion.js";
 
 export const TEMPLATE_BASE = "https://raw.githubusercontent.com/janrenz/buzz-folien-vorlagen/main";
@@ -650,63 +649,7 @@ export function setupV2(ctx, kit, getSession) {
 
   // ---------- Editor ----------
   // compact: neben dem Chat (ohne Zurück); onTitle meldet den Titel für den Tab.
-  // ---------- Zusammenarbeit: Anwesenheit, weiche Sperre, Besprechung ----------
-  function Faces({ keys, max = 4, label }) {
-    const profiles = useProfiles(keys);
-    if (!keys.length) return null;
-    const shown = keys.slice(0, max);
-    const names = keys.map((k) => person(profiles, k).name);
-    return h("span", { className: "uds-sl-faces", title: label ? `${label}: ${names.join(", ")}` : names.join(", "), "aria-label": label ? `${label}: ${names.join(", ")}` : names.join(", ") },
-      ...shown.map((k) => { const p = person(profiles, k);
-        return ui?.Avatar ? h("span", { key: k, className: "uds-sl-face" }, h(ui.Avatar, { src: p.picture, alt: "", fallback: p.name, size: "compact", shape: p.isAgent ? "squircle" : "circle" }))
-          : h("span", { key: k, className: "uds-sl-face uds-sl-avatar", "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()); }),
-      keys.length > max ? h("span", { className: "uds-sl-face uds-sl-more text-caption" }, `+${keys.length - max}`) : null);
-  }
-  function LockNames({ keys }) {
-    const profiles = useProfiles(keys);
-    const names = keys.map((k) => person(profiles, k).name);
-    return names.length > 1 ? names.slice(0, -1).join(", ") + " und " + names.at(-1) : names[0] ?? "";
-  }
-  /** Andere Personen im Foliensatz (aus den Anwesenheits-Artefakten) und das Schreiben der eigenen. */
-  function usePresence(d, slideId, editing, canWrite) {
-    const [table, setTable] = React.useState(() => new Map());
-    const [, tick] = React.useReducer((x) => x + 1, 0);
-    const writer = React.useRef(null);
-    const want = React.useRef({ slide: slideId, state: editing ? "edit" : "view" });
-    want.current = { slide: slideId ?? "", state: editing ? "edit" : "view" };
-    const key = d ? `${d.channel}:${d.id}` : "";
-    React.useEffect(() => {
-      if (!d) return undefined;
-      const ac = new AbortController();
-      store.readPresence(d, ac.signal).then((events) => setTable((t) => mergePresence(t, events, d.id))).catch(() => {});
-      const iv = setInterval(tick, 20_000);
-      return () => { ac.abort(); clearInterval(iv); };
-    }, [key]);
-    React.useEffect(() => {
-      if (!d || !canWrite) return undefined;
-      let w;
-      try { w = store.presenceWriter(d); } catch { return undefined; }
-      writer.current = w;
-      const put = (force) => { const x = want.current; void w.set(x.slide, x.state, { force }).catch(() => {}); };
-      put(true);
-      const beat = setInterval(() => { if (document.visibilityState !== "hidden") put(true); }, HEARTBEAT);
-      const leave = () => { void w.set(want.current.slide, "left", { force: true }).catch(() => {}); };
-      const vis = () => { if (document.visibilityState === "visible") put(true); };
-      addEventListener("pagehide", leave);
-      document.addEventListener("visibilitychange", vis);
-      return () => { clearInterval(beat); removeEventListener("pagehide", leave); document.removeEventListener("visibilitychange", vis); leave(); writer.current = null; };
-    }, [key, canWrite]);
-    // Folienwechsel und Beginn/Ende des Bearbeitens kurz entprellt schreiben.
-    React.useEffect(() => {
-      const w = writer.current;
-      if (!w) return undefined;
-      const t = setTimeout(() => { void w.set(want.current.slide, want.current.state).catch(() => {}); }, 1500);
-      return () => clearTimeout(t);
-    }, [slideId, editing]);
-    const accept = React.useCallback((events) => { if (d) setTable((t) => mergePresence(t, events, d.id)); }, [key]);
-    return { table, accept };
-  }
-
+  // ---------- Besprechung ----------
   const SEEN_KEY = "uds-slides-discussion-seen.v1";
   const readSeen = (k) => { try { return Number(JSON.parse(localStorage.getItem(SEEN_KEY) || "{}")[k]) || 0; } catch { return 0; } };
   const writeSeen = (k, at) => { try { const all = JSON.parse(localStorage.getItem(SEEN_KEY) || "{}"); all[k] = at; localStorage.setItem(SEEN_KEY, JSON.stringify(all)); } catch { /* egal */ } };
@@ -870,17 +813,10 @@ export function setupV2(ctx, kit, getSession) {
       return () => ac.abort();
     }, [channel, id]);
     React.useEffect(() => { if (d) onTitle?.(d.title); }, [d?.title]);
-    // Anwesenheit: welche Folie ich gerade offen habe und ob ich sie gerade bearbeite (für die weiche Sperre der anderen).
-    const [editMark, setEditMark] = React.useState({ slide: "", at: 0 });
-    const curSlideId = d?.deck?.slides?.[Math.min(cur, Math.max(0, (d?.deck?.slides?.length ?? 1) - 1))]?.id ?? "";
-    const editingNow = !!curSlideId && editMark.slide === curSlideId && Date.now() - editMark.at < EDIT_IDLE;
-    const presence = usePresence(d, curSlideId, editingNow, canEdit);
     const discussion = useDiscussion(d);
     const [sideTab, setSideTab] = React.useState("slide");
-    const [override, setOverride] = React.useState(() => new Set());
     // Live wie Docs: neue Revisionen anderer übernehmen, Rollenänderungen sofort anwenden.
     useFollow([channel], (events) => {
-      presence.accept(events);
       if (events.some((e) => e.kind === 45010 && tagOf(e, "d") === id && !mine.current.has(e.id) && e.id !== latest.current?.revision)) void refresh();
       if (events.some((e) => e.kind === 39002 || e.kind === 39000)) void loadSharing();
     }, () => { setRevoked(true); setError("Dein Zugriff auf diesen Foliensatz wurde entfernt."); });
@@ -906,7 +842,6 @@ export function setupV2(ctx, kit, getSession) {
     }, [channel, id]);
     React.useEffect(() => () => { void flush(); }, [flush]);
     const change = (fn, title, kind = "edit") => {
-      if (kind === "edit" && title === undefined && curSlideId) { const now = Date.now(); if (editMark.slide !== curSlideId || now - editMark.at > 10_000) setEditMark({ slide: curSlideId, at: now }); }
       setD((prev) => {
         const deck = cleanDeck(fn(structuredClone(prev.deck)));
         if (kind && JSON.stringify(deck) !== JSON.stringify(prev.deck)) { hist.current.record(prev.deck, kind); queueMicrotask(histTick); }
@@ -951,11 +886,6 @@ export function setupV2(ctx, kit, getSession) {
     const at = Math.min(cur, Math.max(0, slides.length - 1));
     const slide = slides[at];
     const viewer = getSession()?.viewer;
-    const others = activePeople(presence.table, viewer);
-    const bySlide = peopleBySlide(presence.table, viewer);
-    const lockers = editorsOf(presence.table, viewer, slide?.id);
-    const locked = canEdit && !!slide && lockers.length > 0 && !override.has(slide.id);
-    const slideEdit = canEdit && !locked;
     const unread = discussion.messages && sideTab !== "talk" ? unreadCount(discussion.messages, viewer, readSeen(`${d.channel}:${d.id}`)) : 0;
     const scale = stageW ? Math.min((stageW - 48) / SLIDE_W, 1) : 0;
     const picked = (() => { const ok = sel.filter((x) => slides.some((s) => s.id === x)); return ok.length && slide && ok.includes(slide.id) ? ok : slide ? [slide.id] : []; })();
@@ -1028,7 +958,6 @@ export function setupV2(ctx, kit, getSession) {
             h(Author, { pk: d.editor }), " · ",
             h("span", { role: "status" }, byline && byline !== "Gespeichert" ? byline : h(React.Fragment, null, "Gespeichert ", h(Time, { sec: d.updatedAt }))))),
         h("div", { className: "uds-sl-actions" },
-          others.length ? h(Faces, { keys: others.map((p) => p.pubkey), label: "Gerade im Foliensatz" }) : null,
           interrupted ? h(kit.IconBtn, { icon: "refresh", label: "Foliensatz neu laden", onClick: () => { void refresh(); void loadSharing(); } }) : null,
           canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "undo" }), label: "Rückgängig (Befehl+Z)", disabled: !hist.current.canUndo, onClick: () => travel(-1) }) : null,
           canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "redo" }), label: "Wiederholen (Umschalt+Befehl+Z)", disabled: !hist.current.canRedo, onClick: () => travel(1) }) : null,
@@ -1057,21 +986,16 @@ export function setupV2(ctx, kit, getSession) {
             onDragLeave: canEdit ? () => setDrop((x) => (x && x.k === k ? null : x)) : undefined,
             onDrop: canEdit ? (e) => { if (!dragIds.current) return; e.preventDefault(); dropTo(dropAt(e, k)); } : undefined,
             onDragEnd: () => { dragIds.current = null; setDrop(null); } },
-            h("span", null, k + 1), h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 140 / SLIDE_W }),
-            bySlide.has(s.id) ? h("span", { className: "uds-sl-thumb-faces" }, h(Faces, { keys: bySlide.get(s.id).map((p) => p.pubkey), max: 2, label: `Auf Folie ${k + 1}` })) : null)),
+            h("span", null, k + 1), h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 140 / SLIDE_W }))),
           canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null,
           canEdit && picked.length > 1 ? h("p", { className: "text-caption text-subtle", role: "status" }, `${picked.length} Folien ausgewählt`) : null,
           canEdit ? h("p", { id: "uds-sl-rail-help", className: "uds-sr-only" }, "Ziehen zum Umsortieren. Umschalt- oder Befehlstaste für Mehrfachauswahl. Befehl+D dupliziert, Entf löscht, Wahl+Pfeil verschiebt, Befehl+Z macht rückgängig.") : null),
         h("div", { className: "uds-sl-center" },
         canEdit ? h(AiBar, { d, slideNo: slide ? at + 1 : 0, chatChannel, canShare: shareOk }) : null,
-        locked ? h("div", { className: "uds-sl-notice uds-sl-lock text-body-sm", role: "status" },
-          h(Faces, { keys: lockers.map((p) => p.pubkey), max: 3 }),
-          h("span", null, h(LockNames, { keys: lockers.map((p) => p.pubkey) }), lockers.length > 1 ? " bearbeiten diese Folie gerade. " : " bearbeitet diese Folie gerade. ", "Damit ihr euch nicht überschreibt, ist sie für dich gesperrt."),
-          h(Btn, { size: "sm", onClick: () => setOverride((o) => new Set(o).add(slide.id)) }, "Trotzdem bearbeiten")) : null,
-        slideEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
+        canEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
           onInsert: (el) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = insertElement(s.ui, el); return deck; }) }) : null,
         h("div", { ref: stageRef, className: "uds-sl-stage" },
-          slide && scale ? h(PSlide, { key: slide.id + (slideEdit ? ":e" : ":v"), template: d.deck.template, channel: d.channel, slide, scale, edit: slideEdit,
+          slide && scale ? h(PSlide, { key: slide.id, template: d.deck.template, channel: d.channel, slide, scale, edit: canEdit,
             onChange: (ui2) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = ui2; return deck; }) })
             : !slides.length ? h(kit.EmptyState, { title: "Noch keine Folien", description: canEdit ? "Füge links eine Folie hinzu." : "" }) : null)),
         h("aside", { className: "uds-sl-side", "aria-label": sideTab === "talk" ? "Besprechung" : "Folie" },
@@ -1081,7 +1005,7 @@ export function setupV2(ctx, kit, getSession) {
               unread ? h("span", { className: "uds-sl-badge", "aria-label": `${unread} neu` }, unread > 9 ? "9+" : String(unread)) : null)),
           sideTab === "talk" ? h(Discussion, { d, slides, slideId: slide?.id, slideNo: slide ? at + 1 : 0, canWrite: !!me && me !== "read" && !revoked, members, discussion, active: true,
             onJump: (sid) => { const k = slides.findIndex((x) => x.id === sid); if (k >= 0) { setCur(k); setSel([sid]); } } }) : null,
-          sideTab === "slide" && slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", readOnly: !slideEdit,
+          sideTab === "slide" && slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", readOnly: !canEdit,
             onChange: (e) => { const v = e.target.value; change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.notes = v; return deck; }); } })) : null,
           sideTab === "slide" && slide && canEdit ? h("div", { className: "uds-sl-row" },
             h(Btn, { size: "sm", disabled: slides.findIndex((s) => picked.includes(s.id)) === 0, title: "Wahl+Pfeil nach oben", onClick: () => nudge(-1) }, "Nach oben"),
@@ -1287,13 +1211,6 @@ export const V2_CSS = `
 .uds-sl-card{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;max-width:520px;padding:var(--space-3);border:1px solid var(--border-standard);border-radius:var(--radius-card,10px);background:var(--surface-panel,transparent)}
 .uds-sl-card:hover{background:var(--affordance-subtle)}
 .uds-sl-card .uds-sl-host{border-radius:6px;outline:1px solid var(--border-standard);pointer-events:none}
-.uds-sl-v2 .uds-sl-thumb{position:relative}
-.uds-sl-thumb-faces{position:absolute;inset-block-end:6px;inset-inline-end:6px;pointer-events:none}
-.uds-sl-faces{display:inline-flex;align-items:center}
-.uds-sl-face{display:inline-flex;border-radius:50%;box-shadow:0 0 0 2px var(--surface-panel,var(--background,#fff))}
-.uds-sl-face+.uds-sl-face{margin-inline-start:-6px}
-.uds-sl-more{min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;justify-content:center;align-items:center;border-radius:10px;background:var(--affordance-subtle)}
-.uds-sl-lock{margin:0 0 var(--space-2)}
 .uds-sl-tabs{display:flex;gap:var(--space-1);border-block-end:1px solid var(--border-standard);margin:calc(var(--space-2) * -1) 0 0}
 .uds-sl-tabs button{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:6px 10px;font-size:var(--text-body-sm,13px);color:var(--text-secondary);border-block-end:2px solid transparent;margin-block-end:-1px}
 .uds-sl-tabs button[aria-selected=true]{color:var(--text-standard);border-block-end-color:var(--affordance-accent-prominent);font-weight:600}

@@ -6,7 +6,6 @@
 //   {v:2, template, slides:[{id, layout, ui, notes}]}; Revisionen über prev, Verlauf über artifact:"history",
 //   Löschen = op "delete" (Papierkorb), Wiederherstellen = neue Revision mit altem Inhalt.
 
-import { PRESENCE_TYPE, createPresenceWriter } from "./presence.js";
 import { discussionMessage } from "./discussion.js";
 
 export const KIND = 45010;
@@ -297,22 +296,6 @@ export function createDeckStore(getSession) {
     return after;
   }
 
-  // ---------- Anwesenheit (siehe presence.js) ----------
-  async function readPresence(d, signal) {
-    return read([{ kinds: [KIND], "#h": [d.channel], "#type": [PRESENCE_TYPE], "#deck": [d.id], artifact: "current", limit: PAGE }], signal);
-  }
-  function presenceWriter(d) {
-    const s = session();
-    return createPresenceWriter({
-      channel: d.channel, deckId: d.id, viewer: s.viewer,
-      signWrite: (tags, content) => sign(tags, content),
-      readHead: async (pd) => {
-        const events = await read([{ kinds: [KIND], "#h": [d.channel], "#d": [pd], artifact: "head", limit: 2 }]);
-        return events.filter((e) => e.pubkey === s.viewer).sort((a, b) => b.created_at - a.created_at)[0] ?? null;
-      },
-    });
-  }
-
   // ---------- Besprechung (siehe discussion.js) ----------
   async function readDiscussion(d, signal) {
     return read([{ kinds: [9, 5], "#h": [d.channel], limit: 300 }], signal);
@@ -327,7 +310,7 @@ export function createDeckStore(getSession) {
     return id;
   }
 
-  return { list, get, create, save, trash, restore, history, revision, sharing, share, storageChannels, readPresence, presenceWriter, readDiscussion, sendDiscussion };
+  return { list, get, create, save, trash, restore, history, revision, sharing, share, storageChannels, readDiscussion, sendDiscussion };
 }
 
 // Drei-Wege-Zusammenführung auf Folienebene: base = Stand beim Öffnen, theirs = Relay, mine = meine Fassung.

@@ -1,4 +1,4 @@
-// Zusammenarbeit: Anwesenheit (Gesichter in Kopfzeile und Folienleiste), weiche Sperre, Reiter „Besprechung“.
+// Zusammenarbeit: Reiter „Besprechung“ (Chat im Speicher-Kanal des Foliensatzes).
 // WebKit + echtes Host-CSS + CSP der App (index-host.html). Voraussetzung wie layout.mjs (host.css, build.mjs, Server).
 // Aufruf: PLAYWRIGHT=<pfad zu playwright/index.mjs> OUT=<ordner> PORT=5412 node test/v2/collab.mjs
 const pw = await import(process.env.PLAYWRIGHT);
@@ -28,35 +28,6 @@ for (const mode of ["light", "dark"]) {
       await me.save(cur, deck);
     });
     await p.getByRole("button", { name: "Folie 3" }).waitFor({ timeout: 8000 });
-  });
-  await step("Eigene Anwesenheit wird geschrieben", async () => {
-    await p.waitForFunction(async () => { const me = window.storeFor("me"); const [d] = await me.list(); return (await me.readPresence(d)).some((e) => e.pubkey === "b".repeat(64)); }, null, { timeout: 8000 });
-  });
-  await step("Bob bearbeitet Folie 2: Gesichter in Kopf und Leiste", async () => {
-    await p.evaluate(async () => { const bob = window.storeFor("bob"); const [d] = await bob.list(); await bob.presenceWriter(d).set("zwei", "edit"); });
-    await p.locator(".uds-sl-actions .uds-sl-faces").waitFor({ timeout: 5000 });
-    const label = await p.locator(".uds-sl-actions .uds-sl-faces").getAttribute("aria-label");
-    if (!/Bob/.test(label ?? "")) throw new Error("Kopf: " + label);
-    const thumb = await p.getByRole("button", { name: "Folie 2" }).locator(".uds-sl-faces").getAttribute("aria-label");
-    if (!/Auf Folie 2: Bob/.test(thumb ?? "")) throw new Error("Leiste: " + thumb);
-  });
-  await step("Weiche Sperre auf Folie 2, Folie 3 frei", async () => {
-    await p.getByRole("button", { name: "Folie 2" }).click();
-    await p.getByText("Bob bearbeitet diese Folie gerade.").waitFor({ timeout: 5000 });
-    if (await p.locator(".uds-sl-side textarea").first().getAttribute("readonly") === null) throw new Error("Notizen nicht gesperrt");
-    if (await p.getByRole("toolbar").count() && await p.locator(".uds-sl-center form[aria-label='Mit KI ändern'] ~ *").count() === 0) { /* egal */ }
-    await p.waitForTimeout(1500);
-    await p.screenshot({ path: `${O}collab-${mode}-sperre.png` });
-    await p.getByRole("button", { name: "Folie 3" }).click();
-    if (await p.getByText("bearbeitet diese Folie gerade").count()) throw new Error("Folie 3 gesperrt");
-    await p.getByRole("button", { name: "Folie 2" }).click();
-    await p.getByRole("button", { name: "Trotzdem bearbeiten" }).click();
-    if (await p.getByText("bearbeitet diese Folie gerade").count()) throw new Error("Sperre bleibt");
-    if (await p.locator(".uds-sl-side textarea").first().getAttribute("readonly") !== null) throw new Error("Notizen weiter gesperrt");
-  });
-  await step("Bob geht: Gesichter verschwinden", async () => {
-    await p.evaluate(async () => { const bob = window.storeFor("bob"); const [d] = await bob.list(); await bob.presenceWriter(d).set("zwei", "left"); });
-    await p.locator(".uds-sl-actions .uds-sl-faces").waitFor({ state: "detached", timeout: 5000 });
   });
   await step("Besprechung: Bobs Nachricht zählt als neu", async () => {
     await p.evaluate(async () => { const bob = window.storeFor("bob"); const [d] = await bob.list(); await bob.sendDiscussion(d, { text: "Folie 3 bitte kürzer", slide: "drei" }); });
