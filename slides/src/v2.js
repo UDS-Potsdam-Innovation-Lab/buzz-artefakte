@@ -8,6 +8,7 @@ import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from 
 import { mountSlide, bridge, SLIDE_W, SLIDE_H } from "./presenton/editor";
 import { listTemplates, loadTemplate } from "./presenton/assets";
 import { insertElement, makeElement, themeOf } from "./insert.js";
+import { prepareImage } from "./image-prep.js";
 
 export const TEMPLATE_BASE = "https://raw.githubusercontent.com/janrenz/buzz-folien-vorlagen/main";
 const PLUGIN = "uds.slides";
@@ -340,14 +341,6 @@ export function setupV2(ctx, kit, getSession) {
   // Presentons Editor bearbeitet nur Vorhandenes; neue Elemente hängen wir als eigene Komponente an (insert.js).
   // Bilder gehen in die Ablage (session.attachments, wie Chat-Anhänge), in der Folie steht nur die Adresse.
   const INSERT = [["text", "Text"], ["image", "Bild"], ["rect", "Rechteck"], ["ellipse", "Kreis"], ["arrow", "Pfeil"]];
-  function imageSize(file) {
-    return new Promise((ok) => {
-      const url = URL.createObjectURL(file); const img = new Image();
-      img.onload = () => { ok({ width: img.naturalWidth, height: img.naturalHeight }); URL.revokeObjectURL(url); };
-      img.onerror = () => { ok({ width: 0, height: 0 }); URL.revokeObjectURL(url); };
-      img.src = url;
-    });
-  }
   function InsertBar({ template, channel, onInsert }) {
     const [tpl, setTpl] = React.useState(null);
     const [busy, setBusy] = React.useState(false);
@@ -363,8 +356,10 @@ export function setupV2(ctx, kit, getSession) {
       try {
         const up = getSession()?.attachments;
         if (!up?.upload) throw new Error("Hochladen ist in dieser Verbindung nicht möglich.");
-        const [res, dim] = await Promise.all([up.upload(f, channel, new AbortController().signal), imageSize(f)]);
-        onInsert(makeElement("image", theme, { url: res.url, ...dim }));
+        // Der Relay nimmt keine Bilder mit Metadaten (EXIF, ICC …); der Chat bereinigt vorher, wir auch.
+        const img = await prepareImage(f);
+        const res = await up.upload(img.file, channel, new AbortController().signal);
+        onInsert(makeElement("image", theme, { url: res.url, width: img.width, height: img.height }));
       } catch (e) { setErr("Bild konnte nicht hochgeladen werden. " + errText(e)); }
       finally { setBusy(false); if (file.current) file.current.value = ""; }
     };

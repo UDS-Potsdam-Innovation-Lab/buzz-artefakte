@@ -6,6 +6,7 @@ import { setupV2 } from "../../src/v2.js";
 import { SLIDES_CSS } from "../../src/plugin.js";
 import { fakeRelay, ME, BOB } from "../fake-relay.mjs";
 import { createDeckStore } from "../../src/deck-store.js";
+import { relayMetadataProblem } from "../relay-media-check.mjs";
 
 const params = new URLSearchParams(location.search);
 const relay = fakeRelay();
@@ -19,7 +20,9 @@ const host = window.hostBytes ? { requestBytes: ({ url, maxBytes }) => admit(asy
 const ctx = { react: React, host, reflect: { get: () => undefined }, relay: { snapshot: () => ({ session: relay.session(viewer) }) } };
 const kit = buzzKit(ctx);
 // Wie session.attachments in Buzz (Ablage): hier als blob:-Adresse, damit das Bild ohne Medienserver erscheint.
-const attachments = { upload: async (file, channel) => { if (!channel) throw new Error("denied"); return { url: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size, sha256: "" }; } };
+// Wie der Relay: Bilder mit Metadaten werden abgelehnt (buzz-media validation.rs).
+window.relayRejects = [];
+const attachments = { upload: async (file, channel) => { if (!channel) throw new Error("denied"); const why = relayMetadataProblem(new Uint8Array(await file.arrayBuffer())); if (why) { window.relayRejects.push(why); throw new Error("This file needs metadata cleanup before it can be uploaded."); } return { url: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size, sha256: "" }; } };
 window.uploads = [];
 const withUploads = (s) => Object.assign(Object.create(s), { attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
 const v2 = setupV2(ctx, kit, () => withUploads(relay.session(viewer)));
