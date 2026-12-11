@@ -39,7 +39,10 @@ const attachments = { upload: async (file, channel, signal, progress) => {
   relayMedia.set(url, URL.createObjectURL(file));
   return { url, name: file.name, type: file.type, size: file.size, sha256: id };
 } };
-const media = (url) => { if (url.startsWith(RELAY)) { window.mediaCalls++; return relayMedia.get(url); } return /^https:/.test(url) ? url : undefined; };
+window.mediaChannels = [];
+const media = (url, size, channel) => { if (url.startsWith(RELAY)) { window.mediaCalls++; window.mediaChannels.push(channel); return relayMedia.get(url); } return /^https:/.test(url) ? url : undefined; };
+// window.failSave = true: Speichern scheitert wie offline (Entwürfe bleiben erhalten, „Erneut speichern“).
+const failingWriter = (w) => w && { ...w, sign: (...a) => w.sign(...a), publish: async (...a) => { if (window.failSave) throw new Error("offline"); return w.publish(...a); } };
 window.uploads = [];
 // Chat-Kanal für „Mit KI“: ?chat=agent (Kanal mit Agent „Fizz“) oder ?chat=leer (ohne Agent); gesendete Nachrichten in window.sent.
 const CHAT = "0f2e50d9-0c7f-4681-b584-8cc65b08d71b";
@@ -49,7 +52,7 @@ const profileMap = new Map([[AGENT, { name: "Fizz", isAgent: true }], [BOB, { na
 const chatExtras = { profiles: { snapshot: () => profileMap, subscribe: () => () => {}, ensure: async () => {} },
   channels: { get: (id) => (id === CHAT ? { id, members: chatMode === "leer" ? [ME, BOB] : [ME, BOB, AGENT] } : undefined) },
   messages: { send: async (channel, text, mentions) => { window.sent.push({ channel, text, mentions }); return "m1"; } } };
-const withUploads = (s) => Object.assign(Object.create(s), chatExtras, { media, attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
+const withUploads = (s) => Object.assign(Object.create(s), chatExtras, { media, configArtifactWriter: failingWriter(s.configArtifactWriter), attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
 const v2 = setupV2(ctx, kit, () => withUploads(relay.session(viewer)));
 window.v2store = v2.store; window.storeFor = (who) => createDeckStore(() => relay.session(who === "bob" ? BOB : who === "agent" ? AGENT : ME)); window.setViewer = (v) => { viewer = v === "bob" ? BOB : ME; };
 // Echtes Plugin-CSS (wie in Buzz), kein eigenes Test-CSS: das Host-CSS der Buzz-App lädt index.html (host.css, siehe test/v2/host-css.mjs).

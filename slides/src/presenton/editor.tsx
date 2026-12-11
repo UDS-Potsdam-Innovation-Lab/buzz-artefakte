@@ -36,6 +36,10 @@ export type SlideProps = {
    *  Mehrere Folien verschiedener Vorlagen (Vorlagen-Kacheln, Sammlung) rendern gleichzeitig, React rendert asynchron,
    *  und sonst gewinnt die zuletzt gesetzte Vorlage – Bilder kommen aus der falschen Vorlage oder fehlen. */
   template?: string;
+  /** Speicher-Kanal des Decks: Buzz räumt zwischengespeicherte Relay-Bilder, wenn der Zugriff endet (wie Docs). */
+  channel?: string;
+  /** Bilder fremder Websites laden (sonst Platzhalter, wie Docs „Show images“). */
+  external?: boolean;
   onChange?: (layout: unknown) => void;
 };
 
@@ -46,6 +50,36 @@ function mapStrings(v: unknown, f: (s: string) => string): unknown {
   if (Array.isArray(v)) return v.map((x) => mapStrings(x, f));
   if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, mapStrings(x, f)]));
   return v;
+}
+// Bild-Adressen markieren wir pro Folie mit einem Fragment, das der Bild-Lader (shims/export-assets.ts) liest und
+// das beim Zurückgeben (onChange) wieder entfernt wird. Nur Felder, in denen Presenton Bild-Adressen führt.
+const URL_KEYS = new Set(["data", "url", "src", "source"]);
+const RELAY_MEDIA = /^https:\/\/[^/#?]+\/media\/[0-9a-f]{64}(?:\.[a-z0-9]{1,8})?$/;
+export const MARK = "#uds-";
+function mapUrls(v: unknown, f: (s: string) => string, key?: string): unknown {
+  if (typeof v === "string") return key && URL_KEYS.has(key) ? f(v) : v;
+  if (Array.isArray(v)) return v.map((x) => mapUrls(x, f, key));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, mapUrls(x, f, k)]));
+  return v;
+}
+/** Bild einer fremden Website (nicht Relay-Ablage, nicht Vorlagen-Repo)? */
+export const isExternalImage = (s: string) =>
+  /^https?:\/\//i.test(s) && !RELAY_MEDIA.test(s) && !(bridge.assetBase && s.startsWith(bridge.assetBase + "/"));
+/** Enthält ein Foliensatz Bilder fremder Websites? */
+export function hasExternalImages(slides: { ui?: unknown }[]): boolean {
+  let found = false;
+  for (const sl of slides ?? []) mapUrls(sl?.ui, (s) => { if (isExternalImage(s)) found = true; return s; });
+  return found;
+}
+export function markImages(layout: unknown, o: { channel?: string; external?: boolean }): unknown {
+  return mapUrls(layout, (s) => {
+    if (RELAY_MEDIA.test(s)) return o.channel ? `${s}${MARK}ch=${encodeURIComponent(o.channel)}` : s;
+    if (isExternalImage(s) && !o.external) return `${s}${MARK}blocked`;
+    return s;
+  });
+}
+export function unmarkImages(layout: unknown): unknown {
+  return mapUrls(layout, (s) => { const i = s.indexOf(MARK); return i >= 0 ? s.slice(0, i) : s; });
 }
 export function resolveTemplatePaths(layout: unknown, template?: string): unknown {
   if (!template || !bridge.assetBase) return layout;
@@ -81,8 +115,8 @@ export function mountSlide(container: HTMLElement, props: SlideProps) {
   addStyle();
   const root = createRoot(container);
   const render = (p: SlideProps) => {
-    const layout = resolveTemplatePaths(p.layout, p.template);
-    const onChange = p.onChange && ((l: unknown) => p.onChange?.(unresolveTemplatePaths(l, p.template)));
+    const layout = markImages(resolveTemplatePaths(p.layout, p.template), p);
+    const onChange = p.onChange && ((l: unknown) => p.onChange?.(unresolveTemplatePaths(unmarkImages(l), p.template)));
     root.render(<Provider store={store}><Slide {...p} layout={layout} onChange={onChange} /></Provider>);
   };
   render(props);

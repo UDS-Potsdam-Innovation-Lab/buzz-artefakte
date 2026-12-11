@@ -6,7 +6,7 @@
 // alles Drumherum nutzt das React und die Bedienelemente der Buzz-App.
 import { agentsIn, aiMessage } from "./ai-request.js";
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
-import { mountSlide, bridge, SLIDE_W, SLIDE_H } from "./presenton/editor";
+import { mountSlide, bridge, SLIDE_W, SLIDE_H, hasExternalImages } from "./presenton/editor";
 import { listTemplates, loadTemplate } from "./presenton/assets";
 import { insertElement, makeElement, themeOf } from "./insert.js";
 import { prepareImage } from "./image-prep.js";
@@ -58,7 +58,30 @@ export function setupV2(ctx, kit, getSession) {
     };
   }
   // Hochgeladene Bilder liegen auf dem Relay und brauchen eine Anmeldung: wie Docs über session.media anzeigen.
-  bridge.media = (url) => getSession()?.media?.(url);
+  // Kanal mitgeben wie Docs: Buzz räumt zwischengespeicherte Bilder, wenn der Zugriff auf den Foliensatz endet.
+  bridge.media = (url, channel) => getSession()?.media?.(url, undefined, channel ?? undefined);
+
+  // ---------- Bilder fremder Websites (wie Docs: erst nach Erlaubnis laden) ----------
+  // Ein fremdes Bild verrät der Website, wer den Foliensatz wann öffnet. „Anzeigen“ gilt für diesen Foliensatz in
+  // dieser Sitzung, „Immer anzeigen“ wird auf diesem Gerät gespeichert.
+  const EXT_KEY = "uds-slides-load-external-images.v1";
+  const extShown = new Set();
+  const extListeners = new Set();
+  const readAlways = () => { try { return localStorage.getItem(EXT_KEY) === "on"; } catch { return false; } };
+  let extAlways = readAlways();
+  const extNotify = () => { for (const f of extListeners) f(); };
+  addEventListener("storage", (e) => { if (e.key === EXT_KEY || e.key === null) { extAlways = readAlways(); extNotify(); } });
+  const external = {
+    allowed: (channel) => extAlways || (!!channel && extShown.has(channel)),
+    show(channel) { if (channel) { extShown.add(channel); extNotify(); } },
+    always() { try { localStorage.setItem(EXT_KEY, "on"); } catch { return false; } extAlways = true; extNotify(); return true; },
+  };
+  function useExternal(channel) {
+    const [, tick] = React.useReducer((x) => x + 1, 0);
+    React.useEffect(() => { extListeners.add(tick); return () => { extListeners.delete(tick); }; }, []);
+    return external.allowed(channel);
+  }
+
 
   // ---------- Zusammenarbeit: Live-Ereignisse, Verbindung, Personen ----------
   /** Folgt den Speicher-Kanälen (Revisionen, Metadaten, Mitglieder) wie Docs (session.artifacts.follow). */
@@ -131,7 +154,8 @@ export function setupV2(ctx, kit, getSession) {
   }
 
   // ---------- Eine Presenton-Folie in eigener React-Wurzel ----------
-  function PSlide({ template, slide, scale, edit = false, onChange }) {
+  function PSlide({ template, slide, scale, edit = false, onChange, channel }) {
+    const ext = useExternal(channel);
     const ref = React.useRef(null);
     const handle = React.useRef(null);
     const emitted = React.useRef(null);
@@ -140,7 +164,7 @@ export function setupV2(ctx, kit, getSession) {
     const [tpl, setTpl] = React.useState(null);
     React.useEffect(() => { let on = true; loadTemplate(template).then((t) => on && setTpl(t)).catch(() => on && setTpl({ fonts: {} })); return () => { on = false; }; }, [template]);
     const props = () => ({
-      layout: slide.ui, template, edit, scale, slideId: slide.id, index: 0, fonts: tpl?.fonts,
+      layout: slide.ui, template, channel, external: ext, edit, scale, slideId: slide.id, index: 0, fonts: tpl?.fonts,
       onChange: edit ? (l) => { emitted.current = l; change.current?.(l); } : undefined,
     });
     React.useEffect(() => {
@@ -152,7 +176,7 @@ export function setupV2(ctx, kit, getSession) {
     React.useEffect(() => {
       // Eigene Änderungen nicht zurückspielen (würde die laufende Bearbeitung stören), fremde schon.
       if (handle.current && slide.ui !== emitted.current) { bridge.template = template; handle.current.update(props()); }
-    }, [slide.ui, scale]);
+    }, [slide.ui, scale, ext]);
     return h("div", { ref, className: "uds-sl-host", style: { width: SLIDE_W * scale, height: SLIDE_H * scale, background: "#fff" } });
   }
   // Breite eines Elements, das erst später erscheint (Callback-Ref statt useRef).
@@ -219,7 +243,7 @@ export function setupV2(ctx, kit, getSession) {
     const slide = d.deck.slides[i];
     const scale = Math.min(size.w / SLIDE_W, size.h / SLIDE_H);
     return h("div", { ref, tabIndex: -1, className: "uds-sl-show", role: "dialog", "aria-label": "Präsentation", onKeyDown: key },
-      slide ? h(PSlide, { key: slide.id, template: d.deck.template, slide, scale }) : null,
+      slide ? h(PSlide, { key: slide.id, template: d.deck.template, channel: d.channel, slide, scale }) : null,
       notes && slide?.notes ? h("div", { className: "uds-sl-notes" }, slide.notes) : null,
       h("div", { className: "uds-sl-showbar" },
         h("button", { type: "button", onClick: () => setI(Math.max(0, i - 1)), "aria-label": "Zurück" }, "‹"),
@@ -439,6 +463,23 @@ export function setupV2(ctx, kit, getSession) {
         msg ? h("p", { className: "uds-sl-ai-msg text-caption " + (msg.ok ? "text-subtle" : "uds-error"), role: msg.ok ? "status" : "alert" }, msg.text) : null);
   }
 
+  // Hinweis wie Docs („This doc includes images from other sites“): fremde Bilder erst auf Wunsch laden.
+  function ExternalNotice({ d }) {
+    const allowed = useExternal(d.channel);
+    const [err, setErr] = React.useState("");
+    const has = React.useMemo(() => hasExternalImages(d.deck.slides), [d.deck.slides]);
+    if (!has || allowed) return null;
+    return h("div", { className: "uds-sl-notice text-body-sm", role: "status" },
+      "Dieser Foliensatz enthält Bilder von anderen Websites. Sie werden erst geladen, wenn du es erlaubst.",
+      h(Btn, { size: "sm", onClick: () => external.show(d.channel) }, "Bilder anzeigen"),
+      h(Btn, { size: "sm", variant: "ghost", onClick: () => { if (!external.always()) setErr("Einstellung konnte auf diesem Gerät nicht gespeichert werden."); } }, "Immer anzeigen"),
+      err ? h("span", { role: "alert", className: "uds-error" }, err) : null);
+  }
+
+  // Ungespeicherte Fassungen bleiben in dieser Sitzung erhalten, auch wenn man den Foliensatz verlässt, während
+  // das Speichern scheitert (wie Docs: „Browsing within Docs retains unsaved drafts for the connected session“).
+  const drafts = new Map();
+
   // ---------- Editor ----------
   // compact: neben dem Chat (ohne Zurück); onTitle meldet den Titel für den Tab.
   function Editor({ channel, id, onBack, compact = false, onTitle, chatChannel }) {
@@ -478,7 +519,17 @@ export function setupV2(ctx, kit, getSession) {
     }, [channel, id]);
     React.useEffect(() => {
       const ac = new AbortController();
-      store.get(channel, id, ac.signal).then((x) => { if (!x) setError("Foliensatz nicht gefunden oder nicht für dich freigegeben."); else setD(x); }).catch((e) => setError(errText(e)));
+      store.get(channel, id, ac.signal).then((x) => {
+        if (!x) { setError("Foliensatz nicht gefunden oder nicht für dich freigegeben."); return; }
+        const draft = drafts.get(`${channel}:${id}`);
+        if (!draft) { setD(x); return; }
+        // Nicht gespeicherte Fassung zurückholen; beim Speichern wird pro Folie mit neueren Änderungen zusammengeführt.
+        pending.current = draft;
+        setD({ ...x, deck: draft.deck, title: draft.title });
+        setStatus("Ungespeicherte Änderungen");
+        setNotice("");
+        timer.current = setTimeout(() => void flush(), SAVE_DELAY);
+      }).catch((e) => setError(errText(e)));
       void loadSharing(ac.signal);
       return () => ac.abort();
     }, [channel, id]);
@@ -489,24 +540,6 @@ export function setupV2(ctx, kit, getSession) {
       if (events.some((e) => e.kind === 39002 || e.kind === 39000)) void loadSharing();
     }, () => { setRevoked(true); setError("Dein Zugriff auf diesen Foliensatz wurde entfernt."); });
 
-    const [exp, setExp] = React.useState("");
-    const exporting = React.useRef(false);
-    const doExport = async (kind) => {
-      if (exporting.current) return;
-      exporting.current = true;
-      try { await flush(); } catch { /* Fehler zeigt flush selbst */ }
-      const n = d.deck.slides?.length ?? 0;
-      setExp(`Export wird vorbereitet … (0 von ${n})`);
-      try {
-        const m = await import("./export-v2.js");
-        const step = (k, all) => setExp(`Exportiere Folie ${k} von ${all} …`);
-        const blob = kind === "pdf" ? await m.deckToPdf(d.title, d.deck, step) : await m.deckToPptxV2(d.title, d.deck, step);
-        m.download(blob, m.safeName(d.title) + (kind === "pdf" ? ".pdf" : ".pptx"));
-        setExp(kind === "pdf" ? "PDF gespeichert." : "PowerPoint gespeichert. Texte sind bearbeitbar, Bilder und Formen liegen als Folienbild darunter.");
-        setTimeout(() => setExp((v) => (/gespeichert/.test(v) ? "" : v)), 8000);
-      } catch (e) { setExp(""); setError("Export fehlgeschlagen: " + errText(e)); }
-      finally { exporting.current = false; }
-    };
     const flush = React.useCallback(() => {
       clearTimeout(timer.current);
       const job = pending.current;
@@ -517,14 +550,15 @@ export function setupV2(ctx, kit, getSession) {
       saving.current = saving.current.then(async () => {
         try {
           const out = await store.save(job.base, job.deck, undefined, job.title);
+          if (drafts.get(`${channel}:${id}`) === job) drafts.delete(`${channel}:${id}`);
           mine.current.add(out.revision);
           setD((prev) => ({ ...out, deck: prev && !pending.current && !out.merged ? prev.deck : out.deck, title: pending.current ? prev.title : out.title }));
           setStatus(out.merged ? "Mit Änderungen anderer zusammengeführt" : "");
-        } catch (e) { setStatus("Speichern pausiert"); setError("Speichern fehlgeschlagen; deine Fassung bleibt erhalten. " + errText(e)); pending.current = pending.current ?? job; }
+        } catch (e) { setStatus("Speichern pausiert"); setError("Speichern fehlgeschlagen; deine Fassung bleibt erhalten. " + errText(e)); pending.current = pending.current ?? job; drafts.set(`${channel}:${id}`, pending.current); }
         finally { inflight.current--; }
       });
       return saving.current;
-    }, []);
+    }, [channel, id]);
     React.useEffect(() => () => { void flush(); }, [flush]);
     const change = (fn, title) => {
       setD((prev) => {
@@ -565,19 +599,20 @@ export function setupV2(ctx, kit, getSession) {
           ] }))),
       notice ? h("p", { className: "uds-sl-notice text-body-sm", role: "status" }, h(Author, { pk: notice }), " hat den Foliensatz geändert. Du siehst jetzt die neueste Fassung.", h(Btn, { size: "sm", variant: "ghost", onClick: () => setNotice("") }, "OK")) : null,
       error ? h("p", { role: "alert", className: "uds-error uds-sl-notice" }, error, " ", pending.current ? h(Btn, { size: "sm", onClick: () => { setError(""); void flush(); } }, "Erneut speichern") : h(Btn, { size: "sm", onClick: () => setError("") }, "OK")) : null,
+      h(ExternalNotice, { d }),
       d.deleted ? h("div", { className: "uds-sl-notice", role: "status" }, "Dieser Foliensatz liegt im Papierkorb. ",
         me && me !== "read" ? h(Btn, { size: "sm", variant: "prominent", onClick: async () => { try { const r = await store.restore(d); mine.current.add(r.revision); setD(r); } catch (e) { setError(errText(e)); } } }, "Wiederherstellen") : null) : null,
       h("div", { className: "uds-sl-editor" },
         h("nav", { className: "uds-sl-rail", "aria-label": "Folien" },
           ...slides.map((s, k) => h("button", { key: s.id, type: "button", className: "uds-sl-thumb", "aria-current": k === at, "aria-label": `Folie ${k + 1}`, onClick: () => setCur(k) },
-            h("span", null, k + 1), h(PSlide, { template: d.deck.template, slide: s, scale: 140 / SLIDE_W }))),
+            h("span", null, k + 1), h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 140 / SLIDE_W }))),
           canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null),
         h("div", { className: "uds-sl-center" },
         canEdit ? h(AiBar, { d, slideNo: slide ? at + 1 : 0, chatChannel, canShare: shareOk }) : null,
         canEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
           onInsert: (el) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = insertElement(s.ui, el); return deck; }) }) : null,
         h("div", { ref: stageRef, className: "uds-sl-stage" },
-          slide && scale ? h(PSlide, { key: slide.id, template: d.deck.template, slide, scale, edit: canEdit,
+          slide && scale ? h(PSlide, { key: slide.id, template: d.deck.template, channel: d.channel, slide, scale, edit: canEdit,
             onChange: (ui2) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = ui2; return deck; }) })
             : !slides.length ? h(kit.EmptyState, { title: "Noch keine Folien", description: canEdit ? "Füge links eine Folie hinzu." : "" }) : null)),
         h("aside", { className: "uds-sl-side", "aria-label": "Folie" },
@@ -612,12 +647,9 @@ export function setupV2(ctx, kit, getSession) {
     return h("li", null,
       h("button", { type: "button", className: "uds-tile uds-sl-tile", "aria-label": d.title, onClick: onOpen },
         h("span", { className: "uds-sl-tile-thumb", "aria-hidden": "true" },
-          d.preview?.slides?.[0] ? h(PSlide, { template: d.preview.template, slide: d.preview.slides[0], scale: 240 / SLIDE_W }) : null),
-            slides.length ? { label: "Als PowerPoint herunterladen", onSelect: () => { void doExport("pptx"); } } : null,
-            slides.length ? { label: "Als PDF herunterladen", onSelect: () => { void doExport("pdf"); } } : null,
+          d.preview?.slides?.[0] ? h(PSlide, { template: d.preview.template, channel: d.channel, slide: d.preview.slides[0], scale: 240 / SLIDE_W }) : null),
         h("span", { className: "uds-tile-title line-clamp-2 text-card-title", dir: "auto", title: d.title }, d.title),
         h("span", { className: "uds-sl-meta text-caption text-subtle" },
-      exp ? h("p", { className: "uds-sl-notice text-body-sm", role: "status", "data-export": "" }, exp) : null,
           h(Author, { pk: d.editor, avatarOnly: true }), h(Time, { sec: d.updatedAt }), h("span", null, `· ${d.count} Folien`))));
   }
   function Overview({ onOpen, legacy, icon }) {
@@ -691,7 +723,7 @@ export function setupV2(ctx, kit, getSession) {
     const go = () => open?.(presentationTarget(d)) || open?.(presentationLink(d));
     return h("div", { className: "uds-sl-stack" }, prose,
       h("button", { type: "button", onClick: go, "aria-label": `Foliensatz ${d.title} öffnen`, className: "uds-sl-card" },
-        first ? h(PSlide, { template: d.deck.template, slide: first, scale: 192 / SLIDE_W }) : null,
+        first ? h(PSlide, { template: d.deck.template, channel: d.channel, slide: first, scale: 192 / SLIDE_W }) : null,
         h("span", { className: "uds-sl-stack", style: { gap: 4 } }, h("strong", { className: "text-body" }, d.title),
           h("span", { className: "uds-sl-meta text-caption text-subtle" }, h(Author, { pk: d.editor, avatarOnly: true }), h(Time, { sec: d.updatedAt }), `· ${d.deck.slides.length} Folien`),
           h("span", { className: "text-caption", style: { color: "var(--text-link, var(--affordance-accent-prominent))" } }, "Öffnen →"))));

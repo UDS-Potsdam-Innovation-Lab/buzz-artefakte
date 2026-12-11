@@ -41,13 +41,19 @@ export async function loadKonvaImage(src: string): Promise<HTMLImageElement | nu
     const url = await p;
     return url ? realLoad(url) : null;
   }
-  const url = resolveBackendAssetUrl(s.replace(/^[a-z]+:\/\/[^/]+(?=\/static\/)/i, ""));
+  // Markierung aus editor.tsx (markImages): #uds-blocked = fremdes Bild ohne Erlaubnis, #uds-ch=<kanal> = Relay-Bild.
+  const at = s.indexOf("#uds-");
+  const mark = at >= 0 ? s.slice(at + 5) : "";
+  if (mark === "blocked") return null;
+  const channel = mark.startsWith("ch=") ? decodeURIComponent(mark.slice(3)) : undefined;
+  const plain = at >= 0 ? s.slice(0, at) : s;
+  const url = resolveBackendAssetUrl(plain.replace(/^[a-z]+:\/\/[^/]+(?=\/static\/)/i, ""));
   if (!url) return null;
   if (isRepoAsset(url)) {
     try { return realLoad(await assetBlobUrl(url)); } catch { return null; }
   }
   // Relay-Medien (hochgeladene Bilder) über Buzz' angemeldete Adresse laden.
-  const media = bridge.media?.(url);
+  const media = bridge.media?.(url, channel);
   if (media && media !== url) {
     if (/^(blob|data):/.test(media)) return realLoad(media);
     try { return realLoad(await mediaBlobUrl(media)); } catch { return realLoad(media); }

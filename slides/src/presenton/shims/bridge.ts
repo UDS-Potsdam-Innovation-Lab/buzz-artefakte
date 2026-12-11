@@ -11,5 +11,5 @@ export const bridge: {
   fetchBytes: ((url: string) => Promise<Uint8Array>) | null;
   /** Anzeige-Adresse für Relay-Medien (in Buzz: session.media, wie Docs). Relay-Bilder brauchen eine Anmeldung,
    *  die nur Buzz' buzz-media-Protokoll mitschickt; die nackte https-Adresse liefert 401 → graues Feld. */
-  media: ((url: string) => string | undefined) | null;
+  media: ((url: string, channel?: string) => string | undefined) | null;
 } = { upload: null, assetBase: "", template: "", notify: () => {}, fetchBytes: null, media: null };
