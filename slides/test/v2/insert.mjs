@@ -21,7 +21,15 @@ for (const mode of ["light", "dark"]) {
   const chooser = p.waitForEvent("filechooser");
   await bar.getByRole("button", { name: "Bild" }).click();
   await (await chooser).setFiles(process.env.IMG);
+  // Fortschrittsanzeige muss während des Hochladens sichtbar sein.
+  const st = bar.getByRole("status");
+  await st.waitFor({ timeout: 5000 }).catch(() => problems.push(`${mode}: keine Fortschrittsanzeige`));
+  await p.waitForFunction(() => /\d+ %/.test(document.querySelector('[role=toolbar][aria-label=Einfügen] [role=status]')?.textContent ?? ""), null, { timeout: 5000 })
+    .catch(() => problems.push(`${mode}: keine Prozentanzeige`));
+  await p.screenshot({ path: `${O}insert-${mode}-upload.png` });
+  await st.waitFor({ state: "detached", timeout: 10000 }).catch(() => problems.push(`${mode}: Anzeige verschwindet nicht`));
   await p.waitForTimeout(2500);
+  if (!(await p.evaluate(() => window.mediaCalls))) problems.push(`${mode}: Bild nicht über session.media geladen (graues Feld)`);
   await p.screenshot({ path: `${O}insert-${mode}.png` });
   await p.waitForTimeout(1500); // Speichern (SAVE_DELAY 1200 ms)
   const saved = await p.evaluate(async () => {

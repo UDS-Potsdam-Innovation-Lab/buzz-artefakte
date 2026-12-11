@@ -47,6 +47,21 @@ export function assetBlobUrl(url: string): Promise<string> {
   }
   return p;
 }
+/** Relay-Medium (Buzz-Adresse aus session.media) als blob:-URL: buzz-media antwortet mit CORS für das App-Fenster,
+ *  so bleibt die Leinwand für Vorschau und Export sauber. */
+const mediaUrls = new Map<string, Promise<string>>();
+export function mediaBlobUrl(src: string): Promise<string> {
+  let p = mediaUrls.get(src);
+  if (!p) {
+    p = fetch(src).then(async (r) => {
+      if (!r.ok) throw new Error(`${r.status} ${src}`);
+      return URL.createObjectURL(await r.blob());
+    });
+    p.catch(() => mediaUrls.delete(src));
+    mediaUrls.set(src, p);
+  }
+  return p;
+}
 export const isRepoAsset = (url: string) => !!bridge.assetBase && url.startsWith(bridge.assetBase + "/");
 
 export type TemplateInfo = { id: string; name: string };

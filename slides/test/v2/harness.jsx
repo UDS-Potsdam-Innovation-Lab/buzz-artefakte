@@ -22,9 +22,26 @@ const kit = buzzKit(ctx);
 // Wie session.attachments in Buzz (Ablage): hier als blob:-Adresse, damit das Bild ohne Medienserver erscheint.
 // Wie der Relay: Bilder mit Metadaten werden abgelehnt (buzz-media validation.rs).
 window.relayRejects = [];
-const attachments = { upload: async (file, channel) => { if (!channel) throw new Error("denied"); const why = relayMetadataProblem(new Uint8Array(await file.arrayBuffer())); if (why) { window.relayRejects.push(why); throw new Error("This file needs metadata cleanup before it can be uploaded."); } return { url: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size, sha256: "" }; } };
+// Wie Buzz: Die Ablage liefert eine Relay-Adresse, die ohne Anmeldung nicht lädt (hier: nicht auflösbarer Host).
+// Anzeigen geht nur über session.media (in Buzz: buzz-media-Protokoll mit Blossom-Anmeldung), hier als blob:-Adresse.
+// Fortschritt wie attachments.upload(file, channel, signal, progress) in Buzz 1.0.14.
+const relayMedia = new Map();
+window.mediaCalls = 0;
+window.progressCalls = [];
+const RELAY = "https://relay.invalid/media/";
+const attachments = { upload: async (file, channel, signal, progress) => {
+  if (!channel) throw new Error("denied");
+  const why = relayMetadataProblem(new Uint8Array(await file.arrayBuffer()));
+  if (why) { window.relayRejects.push(why); throw new Error("This file needs metadata cleanup before it can be uploaded."); }
+  for (const k of [0, 0.25, 0.5, 0.75, 1]) { progress?.(Math.round(file.size * k), file.size); window.progressCalls.push(k); await new Promise((ok) => setTimeout(ok, 150)); }
+  const id = Array.from(crypto.getRandomValues(new Uint8Array(32)), (x) => x.toString(16).padStart(2, "0")).join("");
+  const url = RELAY + id + ".png";
+  relayMedia.set(url, URL.createObjectURL(file));
+  return { url, name: file.name, type: file.type, size: file.size, sha256: id };
+} };
+const media = (url) => { if (url.startsWith(RELAY)) { window.mediaCalls++; return relayMedia.get(url); } return /^https:/.test(url) ? url : undefined; };
 window.uploads = [];
-const withUploads = (s) => Object.assign(Object.create(s), { attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
+const withUploads = (s) => Object.assign(Object.create(s), { media, attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
 const v2 = setupV2(ctx, kit, () => withUploads(relay.session(viewer)));
 window.v2store = v2.store; window.storeFor = (who) => createDeckStore(() => relay.session(who === "bob" ? BOB : ME)); window.setViewer = (v) => { viewer = v === "bob" ? BOB : ME; };
 // Echtes Plugin-CSS (wie in Buzz), kein eigenes Test-CSS: das Host-CSS der Buzz-App lädt index.html (host.css, siehe test/v2/host-css.mjs).

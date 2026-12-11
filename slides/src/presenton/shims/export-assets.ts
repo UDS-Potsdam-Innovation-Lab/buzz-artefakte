@@ -6,7 +6,8 @@ import {
   normalizeStrokeLinecap, normalizeStrokeLinejoin, normalizeSvgColor, normalizeSvgNumberish, transformSvgMarkup,
 } from "@/lib/svg-color";
 import { resolveBackendAssetUrl } from "./api";
-import { assetBlobUrl, getText, isRepoAsset } from "../assets";
+import { assetBlobUrl, getText, isRepoAsset, mediaBlobUrl } from "../assets";
+import { bridge } from "./bridge";
 
 const svgCache = new Map<string, Promise<string | null>>();
 async function recolor(route: string): Promise<string | null> {
@@ -44,6 +45,12 @@ export async function loadKonvaImage(src: string): Promise<HTMLImageElement | nu
   if (!url) return null;
   if (isRepoAsset(url)) {
     try { return realLoad(await assetBlobUrl(url)); } catch { return null; }
+  }
+  // Relay-Medien (hochgeladene Bilder) über Buzz' angemeldete Adresse laden.
+  const media = bridge.media?.(url);
+  if (media && media !== url) {
+    if (/^(blob|data):/.test(media)) return realLoad(media);
+    try { return realLoad(await mediaBlobUrl(media)); } catch { return realLoad(media); }
   }
   return realLoad(url);
 }

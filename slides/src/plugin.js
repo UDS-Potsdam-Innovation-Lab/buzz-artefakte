@@ -39,6 +39,12 @@ const CSS = `
 .uds-sl-insert{display:flex;gap:var(--space-1);flex-wrap:wrap;align-items:center;padding:var(--space-2) var(--space-4);border-block-end:1px solid var(--border-standard);background:var(--surface-default, transparent)}
 .uds-sl-insert-btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .uds-sl-insert-hint{margin-inline-start:auto}
+.uds-sl-upload{margin-inline-start:auto;display:inline-flex;align-items:center;gap:8px;color:var(--text-subtle, inherit)}
+.uds-sl-spinner{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-inline-end-color:transparent;animation:uds-sl-spin .8s linear infinite;opacity:.8}
+.uds-sl-progress{display:inline-block;width:120px;height:4px;border-radius:2px;background:var(--border-standard, #ccc);overflow:hidden}
+.uds-sl-progress>span{display:block;height:100%;background:var(--affordance-accent-prominent, #1F6FEB);transition:width .15s}
+@keyframes uds-sl-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.uds-sl-spinner{animation-duration:2.4s}}
 .uds-sl-stage{flex:1;min-width:0;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:var(--space-4);background:var(--affordance-subtle)}
 .uds-sl-stage .uds-sl-host{box-shadow:var(--shadow-md, 0 4px 20px rgba(0,0,0,.15));border-radius:8px}
 .uds-sl-side{overflow:auto;padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-4);border-inline-start:1px solid var(--border-standard)}

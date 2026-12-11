@@ -55,6 +55,8 @@ export function setupV2(ctx, kit, getSession) {
       return r.body;
     };
   }
+  // Hochgeladene Bilder liegen auf dem Relay und brauchen eine Anmeldung: wie Docs über session.media anzeigen.
+  bridge.media = (url) => getSession()?.media?.(url);
 
   // ---------- Zusammenarbeit: Live-Ereignisse, Verbindung, Personen ----------
   /** Folgt den Speicher-Kanälen (Revisionen, Metadaten, Mitglieder) wie Docs (session.artifacts.follow). */
@@ -343,7 +345,8 @@ export function setupV2(ctx, kit, getSession) {
   const INSERT = [["text", "Text"], ["image", "Bild"], ["rect", "Rechteck"], ["ellipse", "Kreis"], ["arrow", "Pfeil"]];
   function InsertBar({ template, channel, onInsert }) {
     const [tpl, setTpl] = React.useState(null);
-    const [busy, setBusy] = React.useState(false);
+    const [busy, setBusy] = React.useState("");
+    const [pct, setPct] = React.useState(-1);
     const [err, setErr] = React.useState("");
     const file = React.useRef(null);
     React.useEffect(() => { let on = true; loadTemplate(template).then((t) => on && setTpl(t)).catch(() => on && setTpl({})); return () => { on = false; }; }, [template]);
@@ -352,24 +355,32 @@ export function setupV2(ctx, kit, getSession) {
     const pick = async (f) => {
       if (!f) return;
       if (!/^image\/(png|jpe?g|gif|webp|svg\+xml)$/.test(f.type)) { setErr("Bitte ein Bild (PNG, JPG, GIF, WebP oder SVG) wählen."); return; }
-      setBusy(true); setErr("");
+      setBusy("Bild wird vorbereitet …"); setPct(-1); setErr("");
       try {
         const up = getSession()?.attachments;
         if (!up?.upload) throw new Error("Hochladen ist in dieser Verbindung nicht möglich.");
         // Der Relay nimmt keine Bilder mit Metadaten (EXIF, ICC …); der Chat bereinigt vorher, wir auch.
         const img = await prepareImage(f);
-        const res = await up.upload(img.file, channel, new AbortController().signal);
+        setBusy("Bild wird hochgeladen"); setPct(0);
+        const res = await up.upload(img.file, channel, new AbortController().signal,
+          (sent, total) => { if (total > 0) setPct(Math.min(100, Math.round((sent / total) * 100))); });
         onInsert(makeElement("image", theme, { url: res.url, width: img.width, height: img.height }));
       } catch (e) { setErr("Bild konnte nicht hochgeladen werden. " + errText(e)); }
-      finally { setBusy(false); if (file.current) file.current.value = ""; }
+      finally { setBusy(""); setPct(-1); if (file.current) file.current.value = ""; }
     };
-    return h("div", { className: "uds-sl-insert", role: "toolbar", "aria-label": "Einfügen" },
+    const status = busy
+      ? h("span", { role: "status", "aria-live": "polite", className: "uds-sl-upload text-body-sm" },
+          h("span", { className: "uds-sl-spinner", "aria-hidden": "true" }),
+          pct >= 0 ? `${busy}: ${pct} %` : busy,
+          pct >= 0 ? h("span", { className: "uds-sl-progress", "aria-hidden": "true" }, h("span", { style: { width: pct + "%" } })) : null)
+      : null;
+    return h("div", { className: "uds-sl-insert", role: "toolbar", "aria-label": "Einfügen", "aria-busy": busy ? "true" : undefined },
       ...INSERT.map(([kind, label]) => h(Btn, { key: kind, size: "sm", variant: "subtle", title: label + " einfügen",
-        disabled: busy || (kind === "image" && !canUpload),
+        disabled: !!busy || (kind === "image" && !canUpload),
         onClick: () => { if (kind === "image") file.current?.click(); else onInsert(makeElement(kind, theme)); } },
-        h("span", { className: "uds-sl-insert-btn" }, h(Icon, { name: kind }), kind === "image" && busy ? "Lädt hoch …" : label))),
+        h("span", { className: "uds-sl-insert-btn" }, h(Icon, { name: kind }), label))),
       h("input", { ref: file, type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/svg+xml", hidden: true, onChange: (e) => void pick(e.target.files?.[0]) }),
-      err ? h("span", { role: "alert", className: "uds-error text-body-sm" }, err) : h("span", { className: "text-caption text-subtle uds-sl-insert-hint" }, "Element anklicken zum Bearbeiten · Entf löscht"));
+      status ?? (err ? h("span", { role: "alert", className: "uds-error text-body-sm" }, err) : h("span", { className: "text-caption text-subtle uds-sl-insert-hint" }, "Element anklicken zum Bearbeiten · Entf löscht")));
   }
 
   // ---------- Editor ----------
