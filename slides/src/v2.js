@@ -5,6 +5,7 @@
 // Die Folien selbst rendert Presentons Konva-Oberfläche in eigenen React-Wurzeln (mountSlide);
 // alles Drumherum nutzt das React und die Bedienelemente der Buzz-App.
 import { agentsIn, aiMessage } from "./ai-request.js";
+import { relayout } from "./relayout.js";
 import { moveSlides, nudgeSlides, duplicateSlides, deleteSlides, selectAfterClick, createHistory } from "./rail.js";
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
 import { mountSlide, bridge, SLIDE_W, SLIDE_H, hasExternalImages } from "./presenton/editor";
@@ -196,16 +197,21 @@ export function setupV2(ctx, kit, getSession) {
   }
 
   // ---------- Vorlagen- und Layout-Auswahl ----------
-  function LayoutPicker({ template, onPick, onClose }) {
+  // Layout-Auswahl. Mit current (Folie): „Layout wechseln“ – die Kacheln zeigen den Inhalt der Folie im jeweiligen Layout.
+  function LayoutPicker({ template, onPick, onClose, current }) {
     const [tpl, setTpl] = React.useState(null);
     const [error, setError] = React.useState("");
     React.useEffect(() => { loadTemplate(template).then(setTpl).catch((e) => setError(errText(e))); }, [template]);
-    return h(Modal, { title: "Folie hinzufügen", description: "Wähle ein Layout der Vorlage.", onClose },
+    const from = current && tpl ? tpl.layouts.find((l) => l.id === current.layout) : null;
+    const preview = (l) => { if (!current) return l; try { return relayout(current, from, l).slide.ui; } catch { return l; } };
+    return h(Modal, current ? { title: "Layout wechseln", description: "Der Inhalt der Folie wird übernommen, soweit er ins neue Layout passt.", onClose }
+      : { title: "Folie hinzufügen", description: "Wähle ein Layout der Vorlage.", onClose },
       error ? h("p", { role: "alert", className: "uds-error" }, error) : null,
       !tpl ? h("p", { role: "status", className: "text-body-sm text-subtle" }, "Vorlage lädt …") :
-        h("div", { className: "uds-sl-grid" }, ...tpl.layouts.map((l) => h("button", { key: l.id, type: "button", className: "uds-sl-pick", title: l.id, onClick: () => onPick(l) },
-          h(PSlide, { template, slide: { id: "pick-" + l.id, ui: l }, scale: 200 / SLIDE_W }),
-          h("span", null, l.id.replace(/_/g, " "))))));
+        h("div", { className: "uds-sl-grid" }, ...tpl.layouts.map((l) => h("button", { key: l.id, type: "button", className: "uds-sl-pick", title: l.id,
+          "aria-current": current && current.layout === l.id ? "true" : undefined, onClick: () => onPick(l, from) },
+          h(PSlide, { template, slide: { id: (current ? "re-" : "pick-") + l.id, ui: preview(l) }, scale: 200 / SLIDE_W }),
+          h("span", null, l.id.replace(/_/g, " "), current && current.layout === l.id ? " (aktuell)" : "")))));
   }
   function TemplatePicker({ onPick, busy }) {
     const [list, setList] = React.useState(null);
@@ -753,8 +759,17 @@ export function setupV2(ctx, kit, getSession) {
             h(Btn, { size: "sm", disabled: slides.findIndex((s) => picked.includes(s.id)) === 0, title: "Wahl+Pfeil nach oben", onClick: () => nudge(-1) }, "Nach oben"),
             h(Btn, { size: "sm", disabled: slides.findLastIndex((s) => picked.includes(s.id)) === slides.length - 1, title: "Wahl+Pfeil nach unten", onClick: () => nudge(1) }, "Nach unten"),
             h(Btn, { size: "sm", title: "Befehl+D", onClick: duplicate }, "Duplizieren"),
+            picked.length === 1 ? h(Btn, { size: "sm", onClick: () => setDialog("relayout") }, "Layout wechseln") : null,
             h(Btn, { size: "sm", variant: "destructive", title: "Entf", onClick: remove }, picked.length > 1 ? `${picked.length} Folien löschen` : "Folie löschen")) : null,
           h("p", { className: "text-caption text-subtle" }, `Vorlage: ${d.deck.template} · ${slides.length} Folien · #${d.shortId}`))),
+      dialog === "relayout" && slide ? h(LayoutPicker, { template: d.deck.template, current: slide, onClose: () => setDialog(null), onPick: (l, from) => {
+        setDialog(null);
+        if (l.id === slide.layout) return;
+        const r = relayout(slide, from, l);
+        change((deck) => { const k = deck.slides.findIndex((x) => x.id === slide.id); if (k >= 0) deck.slides[k] = r.slide; return deck; }, undefined, "rail");
+        setExp(r.dropped.length ? `Layout gewechselt. Nicht untergebracht: ${r.dropped.map((t) => `„${t.length > 40 ? t.slice(0, 40) + "…" : t}“`).join(", ")}. Rückgängig mit Befehl+Z.` : "Layout gewechselt.");
+        setTimeout(() => setExp((v) => (v.startsWith("Layout gewechselt") ? "" : v)), r.dropped.length ? 15000 : 5000);
+      } }) : null,
       dialog === "add" ? h(LayoutPicker, { template: d.deck.template, onClose: () => setDialog(null), onPick: (l) => { change((deck) => { deck.slides.splice(at + 1, 0, slideFromLayout(l)); return deck; }, undefined, "rail"); setCur(slides.length ? at + 1 : 0); setDialog(null); } }) : null,
       dialog === "share" ? (hostUi()?.MembersDialog && getSession()?.memberAdministration
         ? h(HostShare, { d, trigger: shareTrigger, onClose: () => setDialog(null) })
@@ -880,6 +895,7 @@ export const V2_CSS = `
 .uds-sl-stack{display:flex;flex-direction:column;gap:var(--space-2)}
 .uds-sl-byline,.uds-sl-meta{display:inline-flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);margin:0}
 .uds-sl-avatar{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--affordance-subtle);font-size:11px}
+.uds-sl-pick[aria-current=true] .uds-sl-host{outline:2px solid var(--affordance-accent-prominent)}
 .uds-sl-v2 .uds-sl-thumb[data-selected] .uds-sl-host{outline:2px solid color-mix(in srgb,var(--affordance-accent-prominent) 55%,transparent)}
 .uds-sl-v2 .uds-sl-thumb[aria-current=true] .uds-sl-host{outline:2px solid var(--affordance-accent-prominent)}
 .uds-sl-v2 .uds-sl-thumb[data-selected]{background:var(--surface-hover,color-mix(in srgb,var(--text-standard) 6%,transparent))}
