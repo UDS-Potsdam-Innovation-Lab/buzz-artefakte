@@ -60,7 +60,7 @@ export function unresolveTemplatePaths(layout: unknown, template?: string): unkn
 
 function Slide(p: SlideProps) {
   return (
-    <div className="uds-presenton" style={{ width: SLIDE_W * p.scale, height: SLIDE_H * p.scale, position: "relative", overflow: "visible" }}>
+    <div className="uds-presenton" data-buzz-ui="" style={{ width: SLIDE_W * p.scale, height: SLIDE_H * p.scale, position: "relative", overflow: "visible" }}>
       <div style={{ width: SLIDE_W, height: SLIDE_H, position: "relative", transform: `scale(${p.scale})`, transformOrigin: "top left" }}>
       <TemplateV2KonvaSlide
         layout={p.layout as any}

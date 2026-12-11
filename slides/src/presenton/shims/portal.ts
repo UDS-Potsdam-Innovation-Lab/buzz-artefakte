@@ -6,6 +6,8 @@ export function udsPortalRoot(): HTMLElement {
   root = document.createElement("div");
   root.className = "uds-presenton";
   root.dataset.plugin = "uds.slides";
+  // Buzz stylt alle <button>, h1 … außerhalb von [data-buzz-ui] (dunkle Fläche im Dunkelmodus). Presenton bringt eigene Stile mit.
+  root.dataset.buzzUi = "";
   root.style.cssText = "position:absolute;top:0;left:0;width:0;height:0;z-index:2147483000";
   document.body.appendChild(root);
   return root;
