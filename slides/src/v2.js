@@ -489,6 +489,24 @@ export function setupV2(ctx, kit, getSession) {
       if (events.some((e) => e.kind === 39002 || e.kind === 39000)) void loadSharing();
     }, () => { setRevoked(true); setError("Dein Zugriff auf diesen Foliensatz wurde entfernt."); });
 
+    const [exp, setExp] = React.useState("");
+    const exporting = React.useRef(false);
+    const doExport = async (kind) => {
+      if (exporting.current) return;
+      exporting.current = true;
+      try { await flush(); } catch { /* Fehler zeigt flush selbst */ }
+      const n = d.deck.slides?.length ?? 0;
+      setExp(`Export wird vorbereitet … (0 von ${n})`);
+      try {
+        const m = await import("./export-v2.js");
+        const step = (k, all) => setExp(`Exportiere Folie ${k} von ${all} …`);
+        const blob = kind === "pdf" ? await m.deckToPdf(d.title, d.deck, step) : await m.deckToPptxV2(d.title, d.deck, step);
+        m.download(blob, m.safeName(d.title) + (kind === "pdf" ? ".pdf" : ".pptx"));
+        setExp(kind === "pdf" ? "PDF gespeichert." : "PowerPoint gespeichert. Texte sind bearbeitbar, Bilder und Formen liegen als Folienbild darunter.");
+        setTimeout(() => setExp((v) => (/gespeichert/.test(v) ? "" : v)), 8000);
+      } catch (e) { setExp(""); setError("Export fehlgeschlagen: " + errText(e)); }
+      finally { exporting.current = false; }
+    };
     const flush = React.useCallback(() => {
       clearTimeout(timer.current);
       const job = pending.current;
@@ -595,8 +613,11 @@ export function setupV2(ctx, kit, getSession) {
       h("button", { type: "button", className: "uds-tile uds-sl-tile", "aria-label": d.title, onClick: onOpen },
         h("span", { className: "uds-sl-tile-thumb", "aria-hidden": "true" },
           d.preview?.slides?.[0] ? h(PSlide, { template: d.preview.template, slide: d.preview.slides[0], scale: 240 / SLIDE_W }) : null),
+            slides.length ? { label: "Als PowerPoint herunterladen", onSelect: () => { void doExport("pptx"); } } : null,
+            slides.length ? { label: "Als PDF herunterladen", onSelect: () => { void doExport("pdf"); } } : null,
         h("span", { className: "uds-tile-title line-clamp-2 text-card-title", dir: "auto", title: d.title }, d.title),
         h("span", { className: "uds-sl-meta text-caption text-subtle" },
+      exp ? h("p", { className: "uds-sl-notice text-body-sm", role: "status", "data-export": "" }, exp) : null,
           h(Author, { pk: d.editor, avatarOnly: true }), h(Time, { sec: d.updatedAt }), h("span", null, `· ${d.count} Folien`))));
   }
   function Overview({ onOpen, legacy, icon }) {
