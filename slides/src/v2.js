@@ -45,6 +45,8 @@ const ICONS = {
   rect: ["M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14z"],
   ellipse: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"],
   arrow: ["M5 12l14 0", "M13 18l6 -6", "M13 6l6 6"],
+  grid: ["M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M14 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z"],
+  slide: ["M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z", "M8 21h8", "M12 18v3"],
 };
 
 export function setupV2(ctx, kit, getSession) {
@@ -750,6 +752,8 @@ export function setupV2(ctx, kit, getSession) {
     const [drop, setDrop] = React.useState(null);
     const dragIds = React.useRef(null);
     const railRef = React.useRef(null);
+    // Rasteransicht: alle Folien als Kacheln zum Umsortieren, pro Kachel ein „…“-Menü.
+    const [grid, setGrid] = React.useState(false);
     const doExport = async (kind) => {
       if (exporting.current) return;
       exporting.current = true;
@@ -867,7 +871,7 @@ export function setupV2(ctx, kit, getSession) {
     const pageRef = React.useRef(null);
     React.useEffect(() => {
       const editable = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
-      const onCapture = (e) => { if (railRef.current?.contains(e.target)) keyRefs.current.rail?.(e); };
+      const onCapture = (e) => { if (railRef.current?.contains(e.target) && !e.target.closest?.("[data-tile-menu]")) keyRefs.current.rail?.(e); };
       const onBubble = (e) => {
         if (e.defaultPrevented || e.isComposing || editable(e.target) || !(e.metaKey || e.ctrlKey) || e.altKey) return;
         if (e.target !== document.body && !pageRef.current?.contains(e.target)) return;
@@ -890,19 +894,20 @@ export function setupV2(ctx, kit, getSession) {
     const scale = stageW ? Math.min((stageW - 48) / SLIDE_W, 1) : 0;
     const picked = (() => { const ok = sel.filter((x) => slides.some((s) => s.id === x)); return ok.length && slide && ok.includes(slide.id) ? ok : slide ? [slide.id] : []; })();
     const goTo = (id) => { const k = d.deck.slides.findIndex((s) => s.id === id); if (k >= 0) setCur(k); };
-    const nudge = (dir) => {
-      const ids = picked, next = nudgeSlides(slides, ids, dir);
+    const nudge = (dir, ids = picked) => {
+      const next = nudgeSlides(slides, ids, dir);
       change((deck) => { deck.slides = nudgeSlides(deck.slides, ids, dir); return deck; }, undefined, "rail");
-      setCur(Math.max(0, next.findIndex((s) => s.id === slide?.id)));
+      setCur(Math.max(0, next.findIndex((s) => s.id === (ids.includes(slide?.id) ? slide.id : ids[0]))));
+      if (!ids.includes(slide?.id)) { setSel(ids); anchor.current = ids[0]; }
     };
-    const duplicate = () => {
-      const ids = picked, r = duplicateSlides(slides, ids, newSlideId);
+    const duplicate = (ids = picked) => {
+      const r = duplicateSlides(slides, ids, newSlideId);
       // Dieselben neuen ids im gespeicherten Satz verwenden wie in der Vorschau-Rechnung.
       change((deck) => { const it = r.ids[Symbol.iterator](); deck.slides = duplicateSlides(deck.slides, ids, () => it.next().value ?? newSlideId()).slides; return deck; }, undefined, "rail");
       if (r.ids.length) { setSel(r.ids); anchor.current = r.ids[0]; setCur(r.slides.findIndex((s) => s.id === r.ids[0])); }
     };
-    const remove = () => {
-      const ids = picked, r = deleteSlides(slides, ids);
+    const remove = (ids = picked) => {
+      const r = deleteSlides(slides, ids);
       change((deck) => { deck.slides = deleteSlides(deck.slides, ids).slides; return deck; }, undefined, "rail");
       setCur(r.at); setSel([]); anchor.current = "";
     };
@@ -926,14 +931,19 @@ export function setupV2(ctx, kit, getSession) {
       let done = true;
       if (mod && key === "z") { if (!e.shiftKey) travel(-1); else travel(1); }
       else if (mod && key === "y") travel(1);
-      else if (!canEdit) done = false;
+      else if (grid && e.key === "Enter" && !mod && slides.length) open(at);
+      else if (grid && e.key === "Escape") setGrid(false);
+      else if (!canEdit && !/^Arrow/.test(e.key)) done = false;
+      else if (!canEdit && e.altKey) done = false;
       else if (mod && key === "d") duplicate();
       else if (mod && key === "a") { setSel(slides.map((s) => s.id)); anchor.current = slides[0]?.id ?? ""; }
       else if ((e.key === "Delete" || e.key === "Backspace") && !mod) remove();
       else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowLeft")) nudge(-1);
       else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowRight")) nudge(1);
       else if (!e.altKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-        const k = Math.max(0, Math.min(slides.length - 1, at + (e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1)));
+        // Im Raster springen ↑/↓ eine Zeile (Spaltenzahl aus dem CSS-Raster), sonst eine Folie.
+        const step = grid && (e.key === "ArrowUp" || e.key === "ArrowDown") ? Math.max(1, getComputedStyle(railRef.current).gridTemplateColumns.split(" ").filter(Boolean).length) : 1;
+        const k = Math.max(0, Math.min(slides.length - 1, at + (e.key === "ArrowUp" || e.key === "ArrowLeft" ? -step : step)));
         if (e.shiftKey) { const r = selectAfterClick(slides, picked, anchor.current || slide?.id, slides[k].id, "range"); setSel(r.selected); } else { setSel([slides[k].id]); anchor.current = slides[k].id; }
         setCur(k);
         queueMicrotask(() => railRef.current?.querySelectorAll(".uds-sl-thumb")[k]?.focus());
@@ -943,10 +953,33 @@ export function setupV2(ctx, kit, getSession) {
     keyRefs.current.rail = railKey;
     const dropAt = (e, k) => {
       const r = e.currentTarget.getBoundingClientRect();
-      const row = railRef.current && getComputedStyle(railRef.current).flexDirection === "row";
+      const row = grid || (railRef.current && getComputedStyle(railRef.current).flexDirection === "row");
       const after = row ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
       return after ? k + 1 : k;
     };
+    const open = (k) => { setCur(k); setSel([slides[k].id]); anchor.current = slides[k].id; setGrid(false); };
+    const tileMenu = (s, k) => {
+      const ids = picked.includes(s.id) ? picked : [s.id];
+      const n = ids.length, first = slides.findIndex((x) => ids.includes(x.id)), last = slides.findLastIndex((x) => ids.includes(x.id));
+      return h("span", { "data-tile-menu": "" }, h(Actions, { label: `Aktionen für Folie ${k + 1}`, items: [
+        { label: "Öffnen", onSelect: () => open(k) },
+        canEdit ? { label: n > 1 ? `${n} Folien duplizieren` : "Duplizieren", onSelect: () => duplicate(ids) } : null,
+        canEdit && first > 0 ? { label: "Nach vorne", onSelect: () => nudge(-1, ids) } : null,
+        canEdit && last < slides.length - 1 ? { label: "Nach hinten", onSelect: () => nudge(1, ids) } : null,
+        canEdit ? { kind: "separator", label: "—" } : null,
+        canEdit ? { label: n > 1 ? `${n} Folien löschen` : "Löschen", tone: "destructive", onSelect: () => remove(ids) } : null,
+      ] }));
+    };
+    // Gemeinsame Eigenschaften der Vorschaubilder in Leiste und Raster (Auswahl, Ziehen, Ablegen).
+    const thumbProps = (s, k) => ({ type: "button", className: "uds-sl-thumb", "aria-current": k === at, "aria-pressed": picked.length > 1 ? picked.includes(s.id) : undefined,
+      "data-selected": picked.includes(s.id) ? "" : undefined, "aria-label": `Folie ${k + 1}`, onClick: (e) => clickThumb(e, s, k), draggable: canEdit,
+      onDragStart: canEdit ? (e) => { dragIds.current = picked.includes(s.id) ? picked : [s.id]; if (!picked.includes(s.id)) { setSel([s.id]); setCur(k); } e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", `Folie ${k + 1}`); } catch { /* egal */ } } : undefined,
+      onDragEnd: () => { dragIds.current = null; setDrop(null); } });
+    const dropProps = (k) => canEdit ? {
+      "data-drop": drop && drop.k === k ? drop.side : undefined,
+      onDragOver: (e) => { if (!dragIds.current) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; const to = dropAt(e, k); const side = to > k ? "after" : "before"; if (!drop || drop.k !== k || drop.side !== side) setDrop({ k, side }); },
+      onDragLeave: (e) => { if (e.currentTarget.contains(e.relatedTarget)) return; setDrop((x) => (x && x.k === k ? null : x)); },
+      onDrop: (e) => { if (!dragIds.current) return; e.preventDefault(); dropTo(dropAt(e, k)); } } : {};
     const byline = d.deleted ? "Im Papierkorb" : !canEdit ? (me === undefined ? "" : "Nur lesen") : status;
 
     return h("div", { ref: pageRef, className: "uds-page uds-sl-v2", "aria-label": d.title },
@@ -961,6 +994,7 @@ export function setupV2(ctx, kit, getSession) {
           interrupted ? h(kit.IconBtn, { icon: "refresh", label: "Foliensatz neu laden", onClick: () => { void refresh(); void loadSharing(); } }) : null,
           canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "undo" }), label: "Rückgängig (Befehl+Z)", disabled: !hist.current.canUndo, onClick: () => travel(-1) }) : null,
           canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "redo" }), label: "Wiederholen (Umschalt+Befehl+Z)", disabled: !hist.current.canRedo, onClick: () => travel(1) }) : null,
+          slides.length ? h(kit.IconBtn, { icon: h(Icon, { name: grid ? "slide" : "grid" }), label: grid ? "Zurück zur Folie" : "Rasteransicht", onClick: () => setGrid((g) => !g) }) : null,
           h("span", { ref: shareTrigger, style: { display: "contents" } }, h(kit.IconBtn, { icon: h(Icon, { name: "share" }), label: "Foliensatz teilen", disabled: revoked, onClick: () => setDialog("share") })),
           h(Btn, { size: "sm", variant: "prominent", disabled: !slides.length, onClick: async () => { await flush(); setShow(true); } }, "Präsentieren"),
           h(Actions, { label: "Aktionen für den Foliensatz", items: [
@@ -976,16 +1010,19 @@ export function setupV2(ctx, kit, getSession) {
       h(ExternalNotice, { d }),
       d.deleted ? h("div", { className: "uds-sl-notice", role: "status" }, "Dieser Foliensatz liegt im Papierkorb. ",
         me && me !== "read" ? h(Btn, { size: "sm", variant: "prominent", onClick: async () => { try { const r = await store.restore(d); mine.current.add(r.revision); setD(r); } catch (e) { setError(errText(e)); } } }, "Wiederherstellen") : null) : null,
-      h("div", { className: "uds-sl-editor" },
+      grid ? h("div", { className: "uds-sl-sortwrap" },
+        h("p", { className: "text-caption text-subtle", id: "uds-sl-sort-help" }, canEdit
+          ? `${slides.length} Folien · Ziehen zum Umsortieren · Doppelklick oder Eingabetaste öffnet · Umschalt/Befehl für Mehrfachauswahl`
+          : `${slides.length} Folien · Doppelklick öffnet`),
+        h("nav", { ref: railRef, className: "uds-sl-sorter", "aria-label": "Folien", "aria-describedby": "uds-sl-sort-help" },
+          ...slides.map((s, k) => h("div", { key: s.id, className: "uds-sl-gtile", ...dropProps(k) },
+            h("button", { ...thumbProps(s, k), onDoubleClick: () => open(k) }, h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 224 / SLIDE_W })),
+            h("div", { className: "uds-sl-gfoot" }, h("span", { className: "text-caption text-secondary" }, k + 1), tileMenu(s, k)))),
+          canEdit ? h("button", { type: "button", className: "uds-sl-gadd text-body-sm", onClick: () => setDialog("add") }, "+ Folie") : null),
+        canEdit && picked.length > 1 ? h("p", { className: "text-caption text-subtle", role: "status" }, `${picked.length} Folien ausgewählt`) : null)
+      : h("div", { className: "uds-sl-editor" },
         h("nav", { ref: railRef, className: "uds-sl-rail", "aria-label": "Folien", "aria-describedby": canEdit ? "uds-sl-rail-help" : undefined },
-          ...slides.map((s, k) => h("button", { key: s.id, type: "button", className: "uds-sl-thumb", "aria-current": k === at, "aria-pressed": picked.length > 1 ? picked.includes(s.id) : undefined,
-            "data-selected": picked.includes(s.id) ? "" : undefined, "aria-label": `Folie ${k + 1}`, onClick: (e) => clickThumb(e, s, k),
-            "data-drop": drop && drop.k === k ? drop.side : undefined, draggable: canEdit,
-            onDragStart: canEdit ? (e) => { dragIds.current = picked.includes(s.id) ? picked : [s.id]; if (!picked.includes(s.id)) { setSel([s.id]); setCur(k); } e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", `Folie ${k + 1}`); } catch { /* egal */ } } : undefined,
-            onDragOver: canEdit ? (e) => { if (!dragIds.current) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; const to = dropAt(e, k); const side = to > k ? "after" : "before"; if (!drop || drop.k !== k || drop.side !== side) setDrop({ k, side }); } : undefined,
-            onDragLeave: canEdit ? () => setDrop((x) => (x && x.k === k ? null : x)) : undefined,
-            onDrop: canEdit ? (e) => { if (!dragIds.current) return; e.preventDefault(); dropTo(dropAt(e, k)); } : undefined,
-            onDragEnd: () => { dragIds.current = null; setDrop(null); } },
+          ...slides.map((s, k) => h("button", { key: s.id, ...thumbProps(s, k), ...dropProps(k) },
             h("span", null, k + 1), h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 140 / SLIDE_W }))),
           canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null,
           canEdit && picked.length > 1 ? h("p", { className: "text-caption text-subtle", role: "status" }, `${picked.length} Folien ausgewählt`) : null,
@@ -1172,6 +1209,17 @@ export const V2_CSS = `
 .uds-sl-v2 .uds-sl-thumb[data-drop=after]{box-shadow:0 3px 0 var(--affordance-accent-prominent)}
 .uds-sl-v2 .uds-sl-thumb[draggable=true]{-webkit-user-drag:element}
 .uds-sl-v2 .uds-sl-thumb .uds-sl-host{pointer-events:none}
+.uds-sl-sortwrap{flex:1;min-height:0;overflow:auto;padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-3)}
+.uds-sl-sortwrap>p{margin:0}
+.uds-sl-sorter{display:grid;grid-template-columns:repeat(auto-fill,236px);gap:var(--space-4) var(--space-3);align-content:start}
+.uds-sl-gtile{display:flex;flex-direction:column;gap:2px;border-radius:var(--radius-row,8px)}
+.uds-sl-v2 .uds-sl-sorter .uds-sl-thumb{display:block;padding:6px;border-radius:var(--radius-row,8px)}
+.uds-sl-v2 .uds-sl-sorter .uds-sl-thumb:hover .uds-sl-host{outline:2px solid color-mix(in srgb,var(--affordance-accent-prominent) 35%,transparent)}
+.uds-sl-v2 .uds-sl-gtile[data-drop=before]{box-shadow:-4px 0 0 var(--affordance-accent-prominent)}
+.uds-sl-v2 .uds-sl-gtile[data-drop=after]{box-shadow:4px 0 0 var(--affordance-accent-prominent)}
+.uds-sl-gfoot{display:flex;align-items:center;justify-content:space-between;min-height:28px;padding-inline:8px 2px}
+.uds-sl-gadd{all:unset;box-sizing:border-box;cursor:pointer;display:grid;place-items:center;width:236px;height:calc(224px * 9 / 16 + 12px);border:1px dashed var(--border-standard);border-radius:var(--radius-row,8px);color:var(--text-secondary,var(--text-metadata))}
+.uds-sl-gadd:is(:hover,:focus-visible){background:var(--affordance-subtle-hover,var(--affordance-subtle));color:var(--text-standard)}
 .uds-sl-showslide{position:relative;flex:none}
 .uds-sl-showslide .uds-sl-host{pointer-events:none}
 .uds-sl-laser{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff2a2a;box-shadow:0 0 12px 4px rgba(255,40,40,.65);pointer-events:none}

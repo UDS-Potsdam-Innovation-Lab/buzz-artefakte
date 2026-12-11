@@ -17,7 +17,27 @@ let viewer = params.get("as") === "bob" ? BOB : ME;
 let hostBusy = Promise.resolve(), hostWaiting = 0;
 const admit = (job) => { if (hostWaiting >= 16) return Promise.reject(new Error("Byte operation queue is full")); hostWaiting++; const run = hostBusy.then(() => { hostWaiting--; return job(); }); hostBusy = run.catch(() => {}); return run; };
 const host = window.hostBytes ? { requestBytes: ({ url, maxBytes }) => admit(async () => { const r = await window.hostBytes(url); const body = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)); if (body.length > maxBytes) throw new Error("zu groß"); return { status: r.status, headers: {}, body }; }) } : undefined;
-const ctx = { react: React, host, reflect: { get: () => undefined }, relay: { snapshot: () => ({ session: relay.session(viewer) }) } };
+// ?menu=1: einfaches Aufklappmenü wie ui.Menu des Hosts (role=menu, Einträge role=menuitem, Trennlinien).
+function FakeMenu({ icon, label, items, ...rest }) {
+  const [open, setOpen] = React.useState(false);
+  const ref = React.useRef(null);
+  React.useEffect(() => { if (!open) return; const off = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); }; document.addEventListener("pointerdown", off); return () => document.removeEventListener("pointerdown", off); }, [open]);
+  return (<span ref={ref} style={{ position: "relative", display: "inline-flex" }}>
+    <button type="button" aria-label={rest["aria-label"] ?? label} aria-haspopup="menu" aria-expanded={open} className="fake-menu-trigger" onClick={() => setOpen((o) => !o)}>{icon ?? label}</button>
+    {open ? <div role="menu" className="fake-menu">{items.map((i, k) => i.kind === "separator" ? <hr key={k} /> :
+      <button key={k} type="button" role="menuitem" data-tone={i.tone} disabled={i.disabled} onClick={() => { setOpen(false); i.onSelect?.(); }}>{i.label}</button>)}</div> : null}
+  </span>);
+}
+if (params.has("menu")) document.head.append(Object.assign(document.createElement("style"), { textContent: `
+.fake-menu-trigger{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--text-secondary)}
+.fake-menu-trigger:hover,.fake-menu-trigger[aria-expanded=true]{background:var(--affordance-subtle-hover,rgba(0,0,0,.06))}
+.fake-menu{position:absolute;top:100%;right:0;z-index:50;min-width:180px;display:flex;flex-direction:column;padding:4px;background:var(--surface-raised,#fff);border:1px solid var(--border-standard);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18)}
+.fake-menu button{all:unset;cursor:pointer;padding:6px 10px;border-radius:6px;font-size:14px;color:var(--text-standard)}
+.fake-menu button:hover{background:var(--affordance-subtle-hover,rgba(0,0,0,.06))}
+.fake-menu button[data-tone=destructive]{color:var(--text-danger,#c0392b)}
+.fake-menu hr{border:0;border-top:1px solid var(--border-standard);margin:4px 0;width:100%}` }));
+const fakeUi = params.has("menu") ? { Menu: FakeMenu, menuItemKinds: true } : undefined;
+const ctx = { react: React, host, reflect: { get: (k) => (k === "ui" ? fakeUi : undefined) }, relay: { snapshot: () => ({ session: relay.session(viewer) }) } };
 const kit = buzzKit(ctx);
 // Wie session.attachments in Buzz (Ablage): hier als blob:-Adresse, damit das Bild ohne Medienserver erscheint.
 // Wie der Relay: Bilder mit Metadaten werden abgelehnt (buzz-media validation.rs).

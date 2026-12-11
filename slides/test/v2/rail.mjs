@@ -7,7 +7,7 @@ const problems = [];
 const p = await b.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 p.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
 await p.exposeFunction("hostBytes", async (url) => { const r = await fetch(url); return { status: r.status, b64: Buffer.from(await r.arrayBuffer()).toString("base64") }; });
-await p.goto("http://localhost:5412/index-host.html?mode=light");
+await p.goto(`http://localhost:${process.env.PORT ?? "5412"}/index-host.html?mode=light`);
 await p.waitForFunction(() => window.ready);
 await p.getByRole("button", { name: "Neuer Foliensatz" }).first().click();
 await p.getByRole("button", { name: /FWU/ }).first().click();
