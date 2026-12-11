@@ -764,9 +764,10 @@ export function setupV2(ctx, kit, getSession) {
         const m = await import("./export-v2.js");
         const step = (k, all) => setExp(`Exportiere Folie ${k} von ${all} …`);
         const blob = kind === "pdf" ? await m.deckToPdf(d.title, d.deck, step) : await m.deckToPptxV2(d.title, d.deck, step);
-        m.download(blob, m.safeName(d.title) + (kind === "pdf" ? ".pdf" : ".pptx"));
-        setExp(kind === "pdf" ? "PDF gespeichert." : "PowerPoint gespeichert. Texte sind bearbeitbar, Bilder und Formen liegen als Folienbild darunter.");
-        setTimeout(() => setExp((v) => (/gespeichert/.test(v) ? "" : v)), 8000);
+        const name = m.safeName(d.title) + (kind === "pdf" ? ".pdf" : ".pptx");
+        m.download(blob, name);
+        setExp(m.savedNote(kind, name) + (kind === "pdf" ? "" : " Texte sind bearbeitbar, Bilder und Formen liegen als Folienbild darunter."));
+        setTimeout(() => setExp((v) => (/gespeichert/.test(v) ? "" : v)), 12000);
       } catch (e) { setExp(""); setError("Export fehlgeschlagen: " + errText(e)); }
       finally { exporting.current = false; }
     };
@@ -1182,8 +1183,9 @@ export function setupV2(ctx, kit, getSession) {
       const blob = kind === "pdf"
         ? await m.deckToPdf(cur.title, cur.deck, (k, all) => setStatus(`Exportiere Folie ${k} von ${all} …`))
         : await m.deckToPptxV2(cur.title, cur.deck, (k, all) => setStatus(`Exportiere Folie ${k} von ${all} …`));
-      m.download(blob, m.safeName(cur.title) + (kind === "pdf" ? ".pdf" : ".pptx"));
-      flash(kind === "pdf" ? "PDF gespeichert." : "PowerPoint gespeichert.");
+      const name = m.safeName(cur.title) + (kind === "pdf" ? ".pdf" : ".pptx");
+      m.download(blob, name);
+      flash(m.savedNote(kind, name));
     });
     const restoreDeck = (d) => run(async () => { await store.restore(d); flash(`„${d.title}“ wiederhergestellt.`); await load(); });
     const deckMenu = (d) => h(Actions, { label: `Aktionen für ${d.title}`, items: trash ? [

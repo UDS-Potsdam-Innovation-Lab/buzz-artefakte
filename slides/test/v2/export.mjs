@@ -43,7 +43,7 @@ async function run(label, file) {
 }
 const pptx = await run("Als PowerPoint herunterladen", "export.pptx");
 const pdf = await run("Als PDF herunterladen", "export.pdf");
-await p.getByRole("status").filter({ hasText: "PDF gespeichert" }).waitFor({ timeout: 5000 }).catch(() => problems.push("keine Erfolgsmeldung"));
+await p.getByRole("status").filter({ hasText: "PDF im Ordner „Downloads“ gespeichert: " }).waitFor({ timeout: 5000 }).catch(() => problems.push("keine Erfolgsmeldung mit Ort"));
 await p.screenshot({ path: `${O}export-fertig.png` });
 
 // PowerPoint prüfen

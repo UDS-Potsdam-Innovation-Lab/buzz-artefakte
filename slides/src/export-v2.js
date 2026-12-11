@@ -132,6 +132,9 @@ export async function deckToPdf(title, deck, onProgress = () => {}) {
 }
 
 export const safeName = (t) => (String(t || "Folien").replace(/[^\w\- äöüÄÖÜß]/g, "_").trim() || "Folien");
+/** Buzz speichert Downloads ohne Nachfrage in den Ordner „Downloads“; die Meldung nennt Ort und Namen. */
+export const savedNote = (kind, name) =>
+  `${kind === "pdf" ? "PDF" : "PowerPoint"} im Ordner „Downloads“ gespeichert: ${name}`;
 export function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

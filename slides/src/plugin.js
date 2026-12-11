@@ -371,7 +371,7 @@ export function apply(ctx) {
         h(ThemeMenu, { value: deck.theme, onPick: (k) => change((d) => ({ ...d, deck: { ...d.deck, theme: k } })) }),
         h("span", { style: { flex: 1 } }),
         h(Btn, { size: "sm", variant: "ghost", loading: busy === "pptx", title: "Als PowerPoint-Datei (.pptx) speichern; Texte bleiben bearbeitbar",
-          onClick: () => run("pptx", async () => { await flush(); const issues = await exportPptx(doc.title, deck); setNote(issues.length ? "PowerPoint gespeichert. Hinweise: " + issues.join("; ") : "PowerPoint-Datei gespeichert."); }) }, "PowerPoint"),
+          onClick: () => run("pptx", async () => { await flush(); const issues = await exportPptx(doc.title, deck); setNote(issues.length ? "PowerPoint im Ordner „Downloads“ gespeichert. Hinweise: " + issues.join("; ") : "PowerPoint im Ordner „Downloads“ gespeichert."); }) }, "PowerPoint"),
         h(Btn, { size: "sm", variant: "ghost", title: "Präsentation in eigenem Fenster öffnen (oder als HTML-Datei für den Browser speichern)",
           onClick: () => { const how = openWindow(doc.title, deck, sel); setNote(how === "window" ? "In eigenem Fenster geöffnet." : "Buzz erlaubt Plugins kein eigenes Fenster. Die Präsentation liegt als HTML-Datei in deinen Downloads; im Browser öffnen (F = Vollbild, N = Notizen, Drucken = PDF)."); } }, "Eigenes Fenster"),
         h(Btn, { size: "sm", variant: "prominent", onClick: () => { void flush(); setShow({ start: sel }); } }, h("span", { style: { display: "inline-flex", gap: 6, alignItems: "center" } },
