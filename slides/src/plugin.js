@@ -4,8 +4,9 @@
 import { createStore, LAYOUTS, THEMES, cleanSlide, cleanDeck, findDeck, newSlideId, starterDeck } from "./store.js";
 import { slideHtml, slideCss, deckHtml, themeOf, W, H } from "./render.js";
 import { buzzKit } from "../../shared/buzz-kit.js";
+import { setupV2, routeOfV2, V2_CSS } from "./v2.js";
 
-export const inject = ["react", "pages", "panels", "agents", "relay", "conversation"];
+export const inject = ["react", "pages", "panels", "agents", "relay", "conversation", "host"];
 
 const PLUGIN = "uds.slides";
 const TARGET = /^uds-slides:([0-9a-f-]{36})(?::([0-9a-f-]{36}))?$/;
@@ -68,7 +69,7 @@ export function apply(ctx) {
   if (typeof document !== "undefined" && !document.getElementById("uds-slides-css")) {
     const st = document.createElement("style");
     st.id = "uds-slides-css";
-    st.textContent = CSS;
+    st.textContent = CSS + V2_CSS;
     document.head.appendChild(st);
   }
 
@@ -415,15 +416,23 @@ export function apply(ctx) {
     thumb: (d) => (d.preview?.slides?.[0] ? h(Thumb, { deck: d.preview }) : null),
   });
   const routeOf = (p) => (p && typeof p === "object" && p.view === "deck" && UUID.test(p.channel ?? "") && UUID.test(p.id ?? "") ? p : null);
+  // Foliensätze v2 (Presenton-Vorlagen, privat, teilbar); die älteren Kanal-Foliensätze bleiben erreichbar.
+  const v2 = setupV2(ctx, kit, session);
   function Page({ navigation }) {
-    const route = routeOf(navigation?.target?.route?.params);
+    const params = navigation?.target?.route?.params;
+    const route = routeOf(params), route2 = routeOfV2(params);
     const [open, setOpen] = React.useState(route);
+    const [open2, setOpen2] = React.useState(route2);
+    const [legacy, setLegacy] = React.useState(false);
     React.useEffect(() => { if (route) setOpen(route); }, [route?.id]);
+    React.useEffect(() => { if (route2) setOpen2(route2); }, [route2?.id]);
+    if (open2) return h(v2.Editor, { key: open2.id, channel: open2.channel, id: open2.id, onBack: () => setOpen2(null) });
     if (open) return h(Editor, { key: open.id, channel: open.channel, id: open.id, icon: ICON, onBack: () => setOpen(null) });
-    return h(Overview);
+    if (legacy) return h("div", { style: { display: "contents" } }, h("div", { style: { padding: "8px 16px" } }, h(Btn, { size: "sm", onClick: () => setLegacy(false) }, "‹ Neue Foliensätze")), h(Overview));
+    return h(v2.Overview, { onOpen: (d) => setOpen2({ channel: d.channel, id: d.id }), legacy: () => setLegacy(true) });
   }
   ctx.pages.register({ id: "main", title: "Folien", primary: true, layout: "workspace", placement: "dock", icon: ICON, component: Page,
-    route: { version: 1, validate: (params) => Boolean(routeOf(params)) } });
+    route: { version: 1, validate: (params) => Boolean(routeOf(params) || routeOfV2(params)) } });
 
   // ---------- Neben dem Chat ----------
   function ChannelDecks({ channel }) {

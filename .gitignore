@@ -1,3 +1,4 @@
 node_modules/
 slides/test/presenton/harness.js
 slides/test/presenton/templates
+slides/test/v2/harness.js

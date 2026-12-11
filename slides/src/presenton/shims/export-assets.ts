@@ -6,6 +6,7 @@ import {
   normalizeStrokeLinecap, normalizeStrokeLinejoin, normalizeSvgColor, normalizeSvgNumberish, transformSvgMarkup,
 } from "@/lib/svg-color";
 import { resolveBackendAssetUrl } from "./api";
+import { assetBlobUrl, getText, isRepoAsset } from "../assets";
 
 const svgCache = new Map<string, Promise<string | null>>();
 async function recolor(route: string): Promise<string | null> {
@@ -13,9 +14,7 @@ async function recolor(route: string): Promise<string | null> {
   const src = resolveBackendAssetUrl(q.get("url") ?? "");
   if (!src) return null;
   try {
-    const res = await fetch(src);
-    if (!res.ok) return null;
-    const svg = await res.text();
+    const svg = await getText(src);
     if (!/<svg\b/i.test(svg) || svg.length > 5 * 1024 * 1024) return null;
     const out = transformSvgMarkup(svg, {
       color: normalizeSvgColor(q.get("color")), stroke: normalizeSvgColor(q.get("stroke")), fill: normalizeSvgColor(q.get("fill")),
@@ -42,5 +41,9 @@ export async function loadKonvaImage(src: string): Promise<HTMLImageElement | nu
     return url ? realLoad(url) : null;
   }
   const url = resolveBackendAssetUrl(s.replace(/^[a-z]+:\/\/[^/]+(?=\/static\/)/i, ""));
-  return url ? realLoad(url) : null;
+  if (!url) return null;
+  if (isRepoAsset(url)) {
+    try { return realLoad(await assetBlobUrl(url)); } catch { return null; }
+  }
+  return realLoad(url);
 }

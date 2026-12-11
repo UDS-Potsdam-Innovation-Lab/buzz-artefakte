@@ -21,6 +21,14 @@ const PATCHES = [
   ["components/slide-editor/text/local-fonts.ts", "function fontSource(sourceUrl: string) {",
     "import { resolveFontUrl as __udsFont } from \"" + path.join(shims, "api.ts") + "\";\nfunction fontSource(sourceUrl: string) {\n  sourceUrl = __udsFont(sourceUrl);"],
 ];
+// Overlays in einen Container mit Klasse .uds-presenton statt direkt in document.body.
+const PORTAL_IMPORT = `import { udsPortalRoot as __udsPortal } from ${JSON.stringify(path.join(shims, "portal.ts"))};\n`;
+const PORTAL_FILES = /(TextToolbar|FloatingToolbar|LayoutToolbar|MultiSelectionToolbar|ChartEditorContent|InfographicEditorContent|dropdown-menu|IconsEditor|ImagePickerModal)\.tsx$/;
+function portalPatch(text) {
+  let out = text.replace(/(createPortal\([\s\S]{0,4000}?,\s*)document\.body(\s*,?\s*\))/g, "$1__udsPortal()$2");
+  out = out.replace(/<(DropdownMenuPrimitive|DialogPrimitive)\.Portal>/g, "<$1.Portal container={__udsPortal()}>");
+  return out === text ? text : PORTAL_IMPORT + out;
+}
 import { readFile } from "node:fs/promises";
 export const presentonPlugin = {
   name: "presenton",
@@ -34,13 +42,28 @@ export const presentonPlugin = {
     b.onLoad({ filter: /vendor\/presenton\/.*\.tsx?$/ }, async (a) => {
       const rel = path.relative(vendor, a.path);
       const mine = PATCHES.filter(([f]) => f === rel);
-      if (!mine.length) return undefined;
+      const portal = PORTAL_FILES.test(rel);
+      if (!mine.length && !portal) return undefined;
       let text = await readFile(a.path, "utf8");
+      if (portal) {
+        const patched = portalPatch(text);
+        if (patched === text) throw new Error(`Portal-Patch passt nicht mehr: ${rel}`);
+        text = patched;
+      }
       for (const [, from, to] of mine) {
         if (!text.includes(from)) throw new Error(`Patch passt nicht mehr: ${rel}: ${from}`);
         text = text.replace(from, to);
       }
       return { contents: text, loader: a.path.endsWith("x") ? "tsx" : "ts", resolveDir: path.dirname(a.path) };
+    });
+    // CSS-Module (z. B. switch.module.css): Klassen präfixen und als <style> einhängen, denn nur plugin.js wird geladen.
+    b.onLoad({ filter: /\.module\.css$/ }, async (a) => {
+      const css = await readFile(a.path, "utf8");
+      const prefix = "uds-" + path.basename(a.path, ".module.css") + "-";
+      const names = [...new Set([...css.matchAll(/\.([A-Za-z_][\w-]*)/g)].map((m) => m[1]))];
+      const out = css.replace(/\.([A-Za-z_][\w-]*)/g, (_m, n) => "." + prefix + n);
+      const map = Object.fromEntries(names.map((n) => [n, prefix + n]));
+      return { loader: "js", contents: `const css=${JSON.stringify(out)};if(typeof document!=="undefined"&&!document.querySelector('style[data-uds-css="${prefix}"]')){const s=document.createElement("style");s.dataset.udsCss=${JSON.stringify(prefix)};s.textContent=css;document.head.appendChild(s);}export default ${JSON.stringify(map)};` };
     });
     b.onResolve({ filter: /^mixpanel-browser$/ }, () => ({ path: path.join(shims, "mixpanel.ts") }));
   },

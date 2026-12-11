@@ -2,5 +2,10 @@
   "id": "uds.slides",
   "name": "Folien",
   "apiVersion": 1,
-  "description": "Foliensätze pro Kanal wie Slide-Artefakte: direkt auf der Folie bearbeiten, Layouts und Designs, Präsentieren im Vollbild, eigenes Fenster bzw. HTML-Datei, Export als PowerPoint; Agents legen Folien mit eigener Signatur an."
+  "description": "Foliensätze mit Presentons Folien-Editor: Vorlagen, direkt auf der Folie bearbeiten, privat mit Teilen, Verlauf und Papierkorb, Präsentieren; ältere Kanal-Foliensätze mit PowerPoint-Export; Agent-Werkzeuge.",
+  "host": {
+    "networkOrigins": [
+      "https://raw.githubusercontent.com"
+    ]
+  }
 }

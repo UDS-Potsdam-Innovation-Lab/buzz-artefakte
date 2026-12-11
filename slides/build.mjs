@@ -1,12 +1,12 @@
 import { build } from "esbuild";
+import { presentonOptions } from "./presenton.build.mjs";
 const result = await build({
   entryPoints: ["src/plugin.js"],
   bundle: true,
   format: "esm",
   outfile: "dist/plugin.js",
-  loader: { ".css": "text" },
+  ...presentonOptions,
   minify: true,
-  define: { "process.env.NODE_ENV": '"production"' },
   logLevel: "warning",
   legalComments: "none",
   metafile: true,

@@ -7,4 +7,6 @@ export const bridge: {
   /** Vorlage des gerade gerenderten Decks, für /static/…-Pfade. */
   template: string;
   notify: (msg: string) => void;
-} = { upload: null, assetBase: "", template: "", notify: () => {} };
+  /** Lädt Bytes einer Asset-Adresse (in Buzz: ctx.host.requestBytes, weil connect-src/font-src sonst blockieren). */
+  fetchBytes: ((url: string) => Promise<Uint8Array>) | null;
+} = { upload: null, assetBase: "", template: "", notify: () => {}, fetchBytes: null };
