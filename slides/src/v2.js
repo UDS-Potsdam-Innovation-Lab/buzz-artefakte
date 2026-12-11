@@ -9,6 +9,7 @@ import { relayout } from "./relayout.js";
 import { moveSlides, nudgeSlides, duplicateSlides, deleteSlides, selectAfterClick, createHistory } from "./rail.js";
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
 import { mountSlide, bridge, SLIDE_W, SLIDE_H, hasExternalImages } from "./presenton/editor";
+import { captureSlide } from "./presenton/capture";
 import { listTemplates, loadTemplate } from "./presenton/assets";
 import { insertElement, makeElement, themeOf } from "./insert.js";
 import { prepareImage } from "./image-prep.js";
@@ -230,36 +231,170 @@ export function setupV2(ctx, kit, getSession) {
   }
 
   // ---------- Präsentieren ----------
+  // Vollbild für das Publikum oder Referentenansicht (aktuelle + nächste Folie, Notizen, Uhr, Laufzeit),
+  // Laserpointer (L) und – wo Buzz zweite Fenster erlaubt – ein Publikumsfenster für den Beamer.
+  // Das Publikumsfenster zeigt vorab gerenderte Bilder der Folien (gleiche Schriften wie im Editor) und den Laserpunkt.
+  function useBox() {
+    const [el, setEl] = React.useState(null);
+    const [box, setBox] = React.useState({ w: 0, h: 0 });
+    React.useLayoutEffect(() => {
+      if (!el) return undefined;
+      const ro = new ResizeObserver(([e]) => setBox({ w: Math.floor(e.contentRect.width), h: Math.floor(e.contentRect.height) }));
+      ro.observe(el);
+      return () => ro.disconnect();
+    }, [el]);
+    return [setEl, box];
+  }
+  const clock = (ms) => { const t = Math.max(0, Math.floor(ms / 1000)), hh = Math.floor(t / 3600), mm = Math.floor(t / 60) % 60, ss = t % 60;
+    return (hh ? `${hh}:${String(mm).padStart(2, "0")}` : String(mm)) + ":" + String(ss).padStart(2, "0"); };
+  function ShowSlide({ d, slide, box, laser, pt, onPoint, label }) {
+    if (!slide || !box.w || !box.h) return null;
+    const scale = Math.min(box.w / SLIDE_W, box.h / SLIDE_H);
+    const move = (e) => { const r = e.currentTarget.getBoundingClientRect(); onPoint?.({ x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }); };
+    return h("div", { className: "uds-sl-showslide", "aria-label": label, style: { width: SLIDE_W * scale, height: SLIDE_H * scale, cursor: laser && onPoint ? "none" : undefined },
+      onPointerMove: laser && onPoint ? move : undefined, onPointerLeave: laser && onPoint ? () => onPoint(null) : undefined },
+      h(PSlide, { key: slide.id, template: d.deck.template, channel: d.channel, slide, scale }),
+      laser && pt ? h("span", { className: "uds-sl-laser", "aria-hidden": "true", style: { left: `${pt.x * 100}%`, top: `${pt.y * 100}%` } }) : null);
+  }
   function Show({ d, start = 0, onClose }) {
-    const [i, setI] = React.useState(start);
+    const slides = d.deck.slides, n = slides.length;
+    const [i, setI] = React.useState(Math.min(start, n - 1));
+    const [mode, setMode] = React.useState("audience");
     const [notes, setNotes] = React.useState(false);
-    const [size, setSize] = React.useState({ w: innerWidth, h: innerHeight });
+    const [laser, setLaser] = React.useState(false);
+    const [pt, setPt] = React.useState(null);
+    const [now, setNow] = React.useState(Date.now());
+    const [t0, setT0] = React.useState(Date.now());
+    const [fontSize, setFontSize] = React.useState(20);
+    const [popup, setPopup] = React.useState(null);
+    const [msg, setMsg] = React.useState("");
+    const [shotTick, setShotTick] = React.useState(0);
+    const shots = React.useRef(new Map());
     const ref = React.useRef(null);
-    const n = d.deck.slides.length;
+    const [fullRef, fullBox] = useBox();
+    const [mainRef, mainBox] = useBox();
+    const [nextRef, nextBox] = useBox();
+    const go = (k) => { setI((c) => Math.max(0, Math.min(n - 1, typeof k === "function" ? k(c) : k))); };
     React.useEffect(() => {
-      const r = () => setSize({ w: innerWidth, h: innerHeight });
-      addEventListener("resize", r);
       ref.current?.focus();
       ref.current?.requestFullscreen?.().catch(() => {});
-      return () => { removeEventListener("resize", r); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); };
+      const t = setInterval(() => setNow(Date.now()), 1000);
+      return () => { clearInterval(t); if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); };
     }, []);
     const key = (e) => {
-      if (["ArrowRight", "PageDown", " ", "Enter"].includes(e.key)) { setI((x) => Math.min(n - 1, x + 1)); e.preventDefault(); }
-      else if (["ArrowLeft", "PageUp", "Backspace"].includes(e.key)) { setI((x) => Math.max(0, x - 1)); e.preventDefault(); }
-      else if (e.key === "Escape") onClose();
-      else if (e.key === "n") setNotes((x) => !x);
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key)) { go((x) => x + 1); e.preventDefault(); }
+      else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) { go((x) => x - 1); e.preventDefault(); }
+      else if (e.key === "Home") go(0);
+      else if (e.key === "End") go(n - 1);
+      else if (e.key === "Escape") { if (laser) setLaser(false); else onClose(); e.preventDefault(); }
+      else if (e.key === "n" || e.key === "N") setNotes((x) => !x);
+      else if (e.key === "p" || e.key === "P") setMode((m) => (m === "presenter" ? "audience" : "presenter"));
+      else if (e.key === "l" || e.key === "L") { setLaser((x) => !x); setPt(null); }
+      else if (e.key === "+" || e.key === "=") setFontSize((x) => Math.min(40, x + 2));
+      else if (e.key === "-") setFontSize((x) => Math.max(12, x - 2));
     };
-    const slide = d.deck.slides[i];
-    const scale = Math.min(size.w / SLIDE_W, size.h / SLIDE_H);
-    return h("div", { ref, tabIndex: -1, className: "uds-sl-show", role: "dialog", "aria-label": "Präsentation", onKeyDown: key },
-      slide ? h(PSlide, { key: slide.id, template: d.deck.template, channel: d.channel, slide, scale }) : null,
+    const keyRef = React.useRef(key);
+    keyRef.current = key;
+    const slide = slides[i], next = slides[i + 1];
+
+    // Publikumsfenster: Folienbilder vorab rendern, dann nur noch Bild + Laserpunkt austauschen.
+    React.useEffect(() => {
+      if (!popup) return undefined;
+      let on = true;
+      (async () => {
+        const tpl = await loadTemplate(d.deck.template).catch(() => ({ fonts: {} }));
+        bridge.template = d.deck.template;
+        const order = [...slides.slice(i), ...slides.slice(0, i)];
+        for (const s of order) {
+          if (!on) return;
+          const sig = s.id + ":" + JSON.stringify(s.ui).length;
+          if (shots.current.get(s.id)?.sig === sig) continue;
+          try {
+            const cap = await captureSlide({ layout: s.ui, template: d.deck.template, fonts: tpl?.fonts, channel: d.channel, slideId: `show-${s.id}`, index: 0 }, { pixelRatio: 2, type: "image/jpeg" });
+            shots.current.set(s.id, { sig, src: cap.image });
+            if (on) setShotTick((x) => x + 1);
+          } catch { /* Folie bleibt beim Platzhalter */ }
+        }
+      })();
+      return () => { on = false; };
+    }, [popup, d]);
+    React.useEffect(() => {
+      if (!popup) return;
+      const shot = slide && shots.current.get(slide.id);
+      popup.img.src = shot?.src ?? "";
+      // display statt hidden: die Inline-Styles würden das hidden-Attribut überstimmen.
+      popup.img.style.display = shot ? "block" : "none";
+      popup.wait.style.display = shot ? "none" : "grid";
+      popup.win.document.title = `${d.title} – Folie ${i + 1} von ${n}`;
+    }, [popup, i, shotTick]);
+    React.useEffect(() => {
+      if (!popup) return;
+      popup.dot.hidden = !(laser && pt);
+      if (laser && pt) { popup.dot.style.left = `${pt.x * 100}%`; popup.dot.style.top = `${pt.y * 100}%`; }
+    }, [popup, laser, pt]);
+    React.useEffect(() => () => { try { popup?.win.close(); } catch { /* schon zu */ } }, [popup]);
+    const openAudience = () => {
+      if (popup && !popup.win.closed) { popup.win.focus(); return; }
+      let win = null;
+      try { win = window.open("", "uds-slides-publikum", "popup,width=1280,height=760"); } catch { win = null; }
+      if (!win) { setMsg("Buzz erlaubt hier kein zweites Fenster. Nutze die Vollbild-Ansicht auf dem Beamer oder teile nur das Präsentationsfenster."); return; }
+      const doc = win.document;
+      doc.body.innerHTML = "";
+      doc.body.style.cssText = "margin:0;background:#000;height:100vh;display:grid;place-items:center;overflow:hidden;font:16px system-ui,sans-serif;color:#aaa";
+      const wrap = doc.createElement("div");
+      wrap.style.cssText = "position:relative;width:min(100vw,177.78vh);aspect-ratio:16/9";
+      const img = doc.createElement("img");
+      img.alt = "Aktuelle Folie";
+      img.style.cssText = "width:100%;height:100%;display:block";
+      const wait = doc.createElement("p");
+      wait.textContent = "Folie wird vorbereitet …";
+      wait.style.cssText = "position:absolute;inset:0;display:grid;place-items:center;margin:0";
+      const dot = doc.createElement("span");
+      dot.hidden = true;
+      dot.style.cssText = "position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff2a2a;box-shadow:0 0 12px 4px rgba(255,40,40,.65);pointer-events:none";
+      wrap.append(img, wait, dot);
+      doc.body.append(wrap);
+      doc.addEventListener("keydown", (e) => keyRef.current(e));
+      doc.addEventListener("dblclick", () => { doc.documentElement.requestFullscreen?.().catch(() => {}); });
+      win.addEventListener("pagehide", () => setPopup(null));
+      setMsg("Publikumsfenster offen: auf den Beamer ziehen, Doppelklick für Vollbild.");
+      setPopup({ win, img, wait, dot });
+      setMode("presenter");
+    };
+    const bar = (extra) => h("div", { className: "uds-sl-showbar" },
+      h("button", { type: "button", onClick: () => go(i - 1), "aria-label": "Zurück" }, "‹"),
+      h("span", { role: "status" }, `${i + 1} / ${n}`),
+      h("button", { type: "button", onClick: () => go(i + 1), "aria-label": "Weiter" }, "›"),
+      ...extra,
+      h("button", { type: "button", "aria-pressed": laser, onClick: () => { setLaser(!laser); setPt(null); ref.current?.focus(); } }, "Laserpointer (L)"),
+      h("button", { type: "button", "aria-pressed": mode === "presenter", onClick: () => { setMode(mode === "presenter" ? "audience" : "presenter"); ref.current?.focus(); } }, mode === "presenter" ? "Vollbild (P)" : "Referentenansicht (P)"),
+      h("button", { type: "button", onClick: openAudience }, popup ? "Publikumsfenster" : "Publikumsfenster öffnen"),
+      h("button", { type: "button", onClick: onClose }, "Beenden (Esc)"));
+    if (mode === "presenter") {
+      return h("div", { ref, tabIndex: -1, className: "uds-sl-show uds-sl-presenter", role: "dialog", "aria-label": "Präsentation", "data-mode": "presenter", onKeyDown: key },
+        h("header", { className: "uds-sl-ptop" },
+          h("span", { className: "uds-sl-pclock", "aria-label": "Uhrzeit" }, new Date(now).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })),
+          h("span", { className: "uds-sl-ptimer", "aria-label": "Laufzeit" }, clock(now - t0)),
+          h("button", { type: "button", onClick: () => { setT0(Date.now()); setNow(Date.now()); } }, "Zeit neu starten"),
+          h("span", { className: "uds-sl-pcount" }, `Folie ${i + 1} von ${n}`)),
+        h("div", { className: "uds-sl-pmain", ref: mainRef },
+          h(ShowSlide, { d, slide, box: mainBox, laser, pt, onPoint: setPt, label: "Aktuelle Folie" })),
+        h("aside", { className: "uds-sl-pside" },
+          h("p", { className: "uds-sl-plabel" }, next ? "Nächste Folie" : "Letzte Folie"),
+          h("div", { className: "uds-sl-pnext", ref: nextRef }, next ? h(ShowSlide, { d, slide: next, box: nextBox, label: "Nächste Folie" }) : h("p", { className: "uds-sl-pend" }, "Ende der Präsentation")),
+          h("div", { className: "uds-sl-plabel uds-sl-prow" }, "Notizen",
+            h("span", null, h("button", { type: "button", "aria-label": "Notizen kleiner", onClick: () => setFontSize((x) => Math.max(12, x - 2)) }, "A−"),
+              h("button", { type: "button", "aria-label": "Notizen größer", onClick: () => setFontSize((x) => Math.min(40, x + 2)) }, "A+"))),
+          h("div", { className: "uds-sl-pnotes", style: { fontSize }, "aria-label": "Sprechernotizen" }, slide?.notes || h("span", { className: "uds-sl-pempty" }, "Keine Notizen zu dieser Folie."))),
+        msg ? h("p", { className: "uds-sl-pmsg", role: "status" }, msg) : null,
+        bar([]));
+    }
+    return h("div", { ref, tabIndex: -1, className: "uds-sl-show", role: "dialog", "aria-label": "Präsentation", "data-mode": "audience", onKeyDown: key },
+      h("div", { ref: fullRef, className: "uds-sl-pfull" }, h(ShowSlide, { d, slide, box: fullBox, laser, pt, onPoint: setPt, label: "Folie" })),
       notes && slide?.notes ? h("div", { className: "uds-sl-notes" }, slide.notes) : null,
-      h("div", { className: "uds-sl-showbar" },
-        h("button", { type: "button", onClick: () => setI(Math.max(0, i - 1)), "aria-label": "Zurück" }, "‹"),
-        h("span", null, `${i + 1} / ${n}`),
-        h("button", { type: "button", onClick: () => setI(Math.min(n - 1, i + 1)), "aria-label": "Weiter" }, "›"),
-        h("button", { type: "button", onClick: () => setNotes(!notes) }, "Notizen"),
-        h("button", { type: "button", onClick: onClose }, "Beenden")));
+      msg ? h("p", { className: "uds-sl-pmsg", role: "status" }, msg) : null,
+      bar([h("button", { key: "n", type: "button", "aria-pressed": notes, onClick: () => setNotes(!notes) }, "Notizen (N)")]));
   }
 
   // ---------- Teilen ----------
@@ -903,6 +1038,30 @@ export const V2_CSS = `
 .uds-sl-v2 .uds-sl-thumb[data-drop=after]{box-shadow:0 3px 0 var(--affordance-accent-prominent)}
 .uds-sl-v2 .uds-sl-thumb[draggable=true]{-webkit-user-drag:element}
 .uds-sl-v2 .uds-sl-thumb .uds-sl-host{pointer-events:none}
+.uds-sl-showslide{position:relative;flex:none}
+.uds-sl-showslide .uds-sl-host{pointer-events:none}
+.uds-sl-laser{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff2a2a;box-shadow:0 0 12px 4px rgba(255,40,40,.65);pointer-events:none}
+.uds-sl-pfull{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.uds-sl-presenter{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(260px,32%);grid-template-rows:auto minmax(0,1fr) auto;gap:16px;padding:16px 16px 64px;box-sizing:border-box;color:#eee;background:#111!important;align-items:stretch!important;justify-content:stretch!important}
+.uds-sl-ptop{grid-column:1/-1;display:flex;align-items:center;gap:16px;font-variant-numeric:tabular-nums}
+.uds-sl-pclock{font-size:28px;font-weight:600}
+.uds-sl-ptimer{font-size:28px;color:#ffb36b}
+.uds-sl-pcount{margin-inline-start:auto;font-size:16px;color:#bbb}
+.uds-sl-ptop button,.uds-sl-prow button{all:unset;cursor:pointer;background:rgba(255,255,255,.14);color:#fff;border-radius:8px;padding:4px 10px;font-size:13px}
+.uds-sl-ptop button:focus-visible,.uds-sl-prow button:focus-visible{outline:2px solid #fff}
+.uds-sl-pmain{min-width:0;min-height:0;display:flex;align-items:center;justify-content:center}
+.uds-sl-pside{min-height:0;display:flex;flex-direction:column;gap:8px}
+.uds-sl-plabel{margin:0;font-size:13px;color:#aaa;text-transform:uppercase;letter-spacing:.04em}
+.uds-sl-prow{display:flex;justify-content:space-between;align-items:center}
+.uds-sl-prow span{display:flex;gap:6px}
+.uds-sl-pnext{height:28%;min-height:120px;display:flex;align-items:center;justify-content:center;background:#000;border-radius:8px}
+.uds-sl-pend{color:#888;margin:0}
+.uds-sl-pnotes{flex:1;min-height:0;overflow:auto;white-space:pre-wrap;line-height:1.45;background:#1d1d1d;border-radius:8px;padding:12px 16px}
+.uds-sl-pempty{color:#888}
+.uds-sl-pmsg{position:absolute;top:12px;left:50%;transform:translateX(-50%);margin:0;background:rgba(0,0,0,.85);color:#fff;padding:6px 12px;border-radius:8px;font-size:14px}
+.uds-sl-presenter .uds-sl-pmsg{top:auto;bottom:64px}
+.uds-sl-presenter .uds-sl-showbar{opacity:1;background:none}
+.uds-sl-showbar button[aria-pressed=true]{background:rgba(255,80,80,.45)}
 .uds-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .uds-sl-head{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:2px}
 .uds-sl-name{all:unset;box-sizing:border-box;width:100%;border-radius:var(--radius-control,6px);padding:0 4px;margin-inline-start:-4px;text-overflow:ellipsis}
