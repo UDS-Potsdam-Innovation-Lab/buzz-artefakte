@@ -12,7 +12,10 @@ const relay = fakeRelay();
 window.relay = relay;
 let viewer = params.get("as") === "bob" ? BOB : ME;
 // Wie in Buzz: Vorlagen-Dateien nur über ctx.host.requestBytes (index-host.html hat die CSP der App, der Test reicht window.hostBytes durch).
-const host = window.hostBytes ? { requestBytes: async ({ url, maxBytes }) => { const r = await window.hostBytes(url); const body = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)); if (body.length > maxBytes) throw new Error("zu groß"); return { status: r.status, headers: {}, body }; } } : undefined;
+// Wie Buzz' byte_admission (src-tauri/src/host_files.rs): eine Anfrage zur Zeit, höchstens 16 wartende, sonst sofort Fehler.
+let hostBusy = Promise.resolve(), hostWaiting = 0;
+const admit = (job) => { if (hostWaiting >= 16) return Promise.reject(new Error("Byte operation queue is full")); hostWaiting++; const run = hostBusy.then(() => { hostWaiting--; return job(); }); hostBusy = run.catch(() => {}); return run; };
+const host = window.hostBytes ? { requestBytes: ({ url, maxBytes }) => admit(async () => { const r = await window.hostBytes(url); const body = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)); if (body.length > maxBytes) throw new Error("zu groß"); return { status: r.status, headers: {}, body }; }) } : undefined;
 const ctx = { react: React, host, reflect: { get: () => undefined }, relay: { snapshot: () => ({ session: relay.session(viewer) }) } };
 const kit = buzzKit(ctx);
 const v2 = setupV2(ctx, kit, () => relay.session(viewer));

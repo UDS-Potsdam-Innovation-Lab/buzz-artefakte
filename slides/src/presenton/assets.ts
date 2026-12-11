@@ -2,11 +2,30 @@
 // (Host-Anfrage), weil die App-CSP fetch und Schriften von fremden Adressen blockiert.
 import { bridge } from "./shims/bridge";
 
+// Buzz arbeitet Host-Byte-Anfragen app-weit nacheinander ab und lässt höchstens 16 wartende zu; jede weitere
+// scheitert sofort mit „Byte operation queue is full“ (buzz-app src-tauri/src/host_files.rs, byte_admission).
+// Eine Vorlage braucht oft mehr Dateien (Schriften, Logos, Bilder) → wir reihen selbst ein und wiederholen bei Stau.
+const MAX_PARALLEL = 2;
+let running = 0;
+const waiting: (() => void)[] = [];
+async function limited<T>(job: () => Promise<T>): Promise<T> {
+  if (running >= MAX_PARALLEL) await new Promise<void>((ok) => waiting.push(ok));
+  running++;
+  try { return await job(); } finally { running--; waiting.shift()?.(); }
+}
+const busy = (e: unknown) => /queue is full|timed out in admission/i.test(String((e as any)?.message ?? e));
+async function hostBytes(url: string): Promise<Uint8Array> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await limited(() => bridge.fetchBytes!(url)); }
+    catch (e) { if (!busy(e) || attempt >= 4) throw e; await new Promise((ok) => setTimeout(ok, 300 * 2 ** attempt)); }
+  }
+}
+
 const bytesCache = new Map<string, Promise<Uint8Array>>();
 export function getBytes(url: string): Promise<Uint8Array> {
   let p = bytesCache.get(url);
   if (!p) {
-    p = (bridge.fetchBytes ? bridge.fetchBytes(url) : fetch(url).then(async (r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return new Uint8Array(await r.arrayBuffer()); }));
+    p = (bridge.fetchBytes ? hostBytes(url) : fetch(url).then(async (r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return new Uint8Array(await r.arrayBuffer()); }));
     p.catch(() => bytesCache.delete(url));
     bytesCache.set(url, p);
   }
@@ -23,6 +42,7 @@ export function assetBlobUrl(url: string): Promise<string> {
   if (!p) {
     const ext = url.split(/[?#]/)[0].split(".").pop()?.toLowerCase() ?? "";
     p = getBytes(url).then((b) => URL.createObjectURL(new Blob([b as BlobPart], { type: MIME[ext] ?? "application/octet-stream" })));
+    p.catch(() => blobUrls.delete(url)); // Fehlschlag nicht merken, beim nächsten Rendern neu versuchen
     blobUrls.set(url, p);
   }
   return p;
@@ -37,11 +57,12 @@ export function loadTemplate(id: string): Promise<Template> {
   if (!/^[a-z0-9][a-z0-9_-]{0,40}$/.test(id)) return Promise.reject(new Error("Ungültige Vorlage: " + id));
   let p = templates.get(id);
   if (!p) {
-    p = getJson(`${bridge.assetBase}/${id}/template.json`).then(async (t) => { await loadFonts(Object.keys(t.fonts ?? {})); return t; });
+    p = getJson(`${bridge.assetBase}/${id}/template.json`);
     p.catch(() => templates.delete(id));
     templates.set(id, p);
   }
-  return p;
+  // Schriften bei jedem Aufruf nachziehen: bereits geladene werden übersprungen, gescheiterte erneut versucht.
+  return p.then(async (t) => { await loadFonts(Object.keys(t.fonts ?? {})); return t; });
 }
 
 let fontIndex: Promise<Record<string, { file: string; weight: string; style: string }[]>> | null = null;
