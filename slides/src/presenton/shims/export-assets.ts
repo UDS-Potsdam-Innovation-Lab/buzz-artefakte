@@ -1,0 +1,46 @@
+// Ersatz-Hülle für Presentons exportAssets: Bildpfade der Vorlagen auf das Vorlagen-Repo umbiegen
+// und die Icon-Umfärbung (/api/update-svg) im Browser statt auf dem Next.js-Server erledigen.
+export * from "@presenton-real/components/slide-editor/surface/exportAssets";
+import { loadKonvaImage as realLoad } from "@presenton-real/components/slide-editor/surface/exportAssets";
+import {
+  normalizeStrokeLinecap, normalizeStrokeLinejoin, normalizeSvgColor, normalizeSvgNumberish, transformSvgMarkup,
+} from "@/lib/svg-color";
+import { resolveBackendAssetUrl } from "./api";
+
+const svgCache = new Map<string, Promise<string | null>>();
+async function recolor(route: string): Promise<string | null> {
+  const q = new URL(route, "https://x.invalid").searchParams;
+  const src = resolveBackendAssetUrl(q.get("url") ?? "");
+  if (!src) return null;
+  try {
+    const res = await fetch(src);
+    if (!res.ok) return null;
+    const svg = await res.text();
+    if (!/<svg\b/i.test(svg) || svg.length > 5 * 1024 * 1024) return null;
+    const out = transformSvgMarkup(svg, {
+      color: normalizeSvgColor(q.get("color")), stroke: normalizeSvgColor(q.get("stroke")), fill: normalizeSvgColor(q.get("fill")),
+      strokeWidth: normalizeSvgNumberish(q.get("strokeWidth") ?? q.get("stroke-width")),
+      opacity: normalizeSvgNumberish(q.get("opacity")),
+      strokeOpacity: normalizeSvgNumberish(q.get("strokeOpacity") ?? q.get("stroke-opacity")),
+      fillOpacity: normalizeSvgNumberish(q.get("fillOpacity") ?? q.get("fill-opacity")),
+      strokeLinecap: normalizeStrokeLinecap(q.get("strokeLinecap") ?? q.get("stroke-linecap")),
+      strokeLinejoin: normalizeStrokeLinejoin(q.get("strokeLinejoin") ?? q.get("stroke-linejoin")),
+    } as any);
+    return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(out);
+  } catch {
+    return null;
+  }
+}
+
+export async function loadKonvaImage(src: string): Promise<HTMLImageElement | null> {
+  const s = String(src ?? "");
+  const route = s.match(/^(?:[a-z]+:\/\/[^/]+)?(\/api\/update-svg\?.*)$/i);
+  if (route) {
+    let p = svgCache.get(route[1]);
+    if (!p) { p = recolor(route[1]); svgCache.set(route[1], p); }
+    const url = await p;
+    return url ? realLoad(url) : null;
+  }
+  const url = resolveBackendAssetUrl(s.replace(/^[a-z]+:\/\/[^/]+(?=\/static\/)/i, ""));
+  return url ? realLoad(url) : null;
+}
