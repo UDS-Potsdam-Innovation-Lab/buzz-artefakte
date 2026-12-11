@@ -8,3 +8,9 @@ Der Lauf legt einen Foliensatz per Agent-Werkzeug an, bearbeitet Texte direkt au
 wechselt das Design, präsentiert, exportiert PowerPoint (prüft die .pptx), öffnet das eigene Fenster,
 prüft Vollbild, eine Agent-Änderung bei offenem Editor, die Karte im Chat und das Panel neben dem Chat.
 Screenshots: `$SHOTS` (Standard `~/.buzz/OUTBOX/slides`), Dateien `folien_*.png`.
+
+## v2 mit echtem Host-CSS und Buzz-CSP (Layout-Check)
+1. `node slides/test/v2/host-css.mjs <buzz-app-Checkout mit node_modules>` baut `test/v2/host.css` (nicht im Repo).
+2. `node slides/test/v2/build.mjs`, dann in `slides/test/v2` einen Server auf Port 5412 starten (`python3 -m http.server 5412`).
+3. `PLAYWRIGHT=<…/playwright/index.mjs> OUT=<ordner> node slides/test/v2/layout.mjs` – Standard ist WebKit (wie Buzz auf dem Mac), `ENGINE=chromium` geht auch. `index-host.html` hat die CSP der App; Vorlagen-Dateien laufen wie in Buzz über `ctx.host.requestBytes`. Meldet CSP-Verstöße, HTTP-Fehler und leere Bühnen.
+4. `node slides/test/v2/flow.mjs` (gleiche Variablen) spielt den Klickablauf durch.

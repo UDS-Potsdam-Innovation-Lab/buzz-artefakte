@@ -1,5 +1,13 @@
 // Gemeinsame Bausteine für UDS-Artefakt-Plugins: Buzz-Bedienelemente,
 // Kanalliste wie die Seitenleiste, Vollbild, Seite mit Kanalwahl und Liste.
+/** Setzt ein Stylesheet; ersetzt den Inhalt, wenn schon eins mit der id da ist (sonst bliebe nach einem Plugin-Update das alte CSS bis zum Neustart). */
+export function ensureStyle(id, css) {
+  if (typeof document === "undefined") return;
+  let el = document.getElementById(id);
+  if (!el) { el = document.createElement("style"); el.id = id; document.head.appendChild(el); }
+  if (el.textContent !== css) el.textContent = css;
+}
+
 export function buzzKit(ctx) {
   const React = ctx.react;
   const h = React.createElement;
@@ -168,12 +176,7 @@ export function buzzKit(ctx) {
 .uds-body.uds-body>p{margin-block:0}
 .uds-tile.uds-new{grid-template-columns:auto}
 `;
-  if (typeof document !== "undefined" && !document.getElementById("uds-kit-css")) {
-    const style = document.createElement("style");
-    style.id = "uds-kit-css";
-    style.textContent = CSS;
-    document.head.appendChild(style);
-  }
+  ensureStyle("uds-kit-css", CSS);
 
   // Tabler-Icons, Strich 2, currentColor.
   const PATHS = {

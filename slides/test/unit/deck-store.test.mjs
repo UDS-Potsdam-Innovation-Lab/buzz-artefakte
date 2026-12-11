@@ -60,3 +60,24 @@ test("Papierkorb und Wiederherstellen", async () => {
   assert.equal((await me.list()).length, 1);
   assert.ok((await me.history(d)).length >= 3);
 });
+test("Teilen prüft die erwartete Rolle (wie der Mitglieder-Dialog von Docs)", async () => {
+  const r = fakeRelay(); const me = createDeckStore(() => r.session(ME));
+  const d = await me.create({ title: "T", deck: { slides: [slideFromLayout(layout)] } });
+  await assert.rejects(me.share(d, BOB, "edit", undefined, { expectedRole: "guest" }), /geändert/);
+  await me.share(d, BOB, "read", undefined, { expectedRole: "absent" });
+  await assert.rejects(me.share(d, BOB, "edit", undefined, { expectedRole: "absent" }), /geändert/);
+  const after = await me.share(d, BOB, "edit", undefined, { expectedRole: "guest" });
+  assert.equal(after.roles[BOB], "member");
+});
+test("Live: follow meldet neue Revisionen anderer", async () => {
+  const r = fakeRelay(); const me = createDeckStore(() => r.session(ME)), bob = createDeckStore(() => r.session(BOB));
+  const d = await me.create({ title: "T", deck: { slides: [slideFromLayout(layout)] } });
+  await me.share(d, BOB, "edit");
+  const seen = [];
+  const stop = r.session(ME).artifacts.follow([d.channel], (events) => seen.push(...events));
+  const cur = await bob.get(d.channel, d.id);
+  await bob.save(cur, { ...cur.deck, slides: [...cur.deck.slides, slideFromLayout(layout)] });
+  await new Promise((res) => setTimeout(res, 0));
+  stop();
+  assert.ok(seen.some((e) => e.kind === 45010 && e.pubkey === BOB));
+});

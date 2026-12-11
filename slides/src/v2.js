@@ -1,6 +1,9 @@
-// Foliensätze v2: Presentons Editor (vendor/presenton) + Speicherung nach dem Docs-Muster (deck-store.js).
+// Foliensätze v2: Presentons Editor (vendor/presenton) + Speicherung und Zusammenarbeit nach dem
+// Muster des offiziellen Buzz-Docs-Plugins (deck-store.js): privater Speicher pro Foliensatz,
+// Teilen über den Mitglieder-Dialog des Hosts mit „Allgemeiner Zugriff“, Live-Aktualisierung,
+// Zeile „zuletzt gespeichert von …“, Verlauf, Papierkorb.
 // Die Folien selbst rendert Presentons Konva-Oberfläche in eigenen React-Wurzeln (mountSlide);
-// alles Drumherum (Liste, Leiste, Teilen, Verlauf, Präsentieren) nutzt das React der Buzz-App.
+// alles Drumherum nutzt das React und die Bedienelemente der Buzz-App.
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
 import { mountSlide, bridge, SLIDE_W, SLIDE_H } from "./presenton/editor";
 import { listTemplates, loadTemplate } from "./presenton/assets";
@@ -9,15 +12,33 @@ export const TEMPLATE_BASE = "https://raw.githubusercontent.com/janrenz/buzz-fol
 const PLUGIN = "uds.slides";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const presentationLink = (d) => `buzz://plugin?id=${PLUGIN}&page=main&route.view=p&route.channel=${d.channel}&route.id=${d.id}`;
+export const PRESENTATION_LINK = /buzz:\/\/plugin\/?\?id=uds\.slides&page=main&route\.view=p&route\.channel=([0-9a-f-]{36})&route\.id=([0-9a-f-]{36})/;
+export const PRESENTATION_LINK_MD = /\[([^\]]*)\]\((buzz:\/\/plugin\/?\?id=uds\.slides&page=main&route\.view=p&route\.channel=[0-9a-f-]{36}&route\.id=[0-9a-f-]{36})\)/g;
+export const PRESENTATION_TARGET = /^uds-slides:p:([0-9a-f-]{36}):([0-9a-f-]{36})$/;
+export const presentationTarget = (d) => `uds-slides:p:${d.channel}:${d.id}`;
 export const routeOfV2 = (p) => (p && typeof p === "object" && p.view === "p" && UUID.test(p.channel ?? "") && UUID.test(p.id ?? "") ? p : null);
 const SAVE_DELAY = 1200;
 const ROLE_TEXT = { owner: "Besitzer:in", admin: "Darf teilen", edit: "Bearbeiten", read: "Nur lesen" };
+const tagOf = (e, n) => e?.tags?.find((t) => t[0] === n)?.[1];
+const noSub = () => () => {};
+const EMPTY = new Map();
+
+// Tabler-Icons (Strich 2), wie die Buzz-Icons.
+const ICONS = {
+  share: ["M3 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M15 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M8.7 10.7l6.6 -3.4", "M8.7 13.3l6.6 3.4"],
+  dots: ["M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"],
+  filter: ["M4 4h16v2.172a2 2 0 0 1 -.586 1.414l-4.414 4.414v7l-6 2v-8.5l-4.48 -4.928a2 2 0 0 1 -.52 -1.345v-2.227z"],
+  play: ["M7 4v16l13 -8z"],
+};
 
 export function setupV2(ctx, kit, getSession) {
   const React = ctx.react;
-  const { h, Btn, TextInput, FieldBox } = kit;
+  const { h, ui, Btn, TextInput, FieldBox } = kit;
   const store = createDeckStore(getSession);
   const errText = (e) => String(e?.message ?? e);
+  const Icon = ({ name, size = 16 }) => h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+    ...(ICONS[name] ?? []).map((d, i) => h("path", { key: i, d })));
+  const hostUi = () => ctx.conversation?.ui;
 
   bridge.assetBase = TEMPLATE_BASE;
   if (ctx.host?.requestBytes) {
@@ -26,6 +47,76 @@ export function setupV2(ctx, kit, getSession) {
       if (r.status !== 200) throw new Error(`Vorlagen-Datei nicht gefunden (${r.status})`);
       return r.body;
     };
+  }
+
+  // ---------- Zusammenarbeit: Live-Ereignisse, Verbindung, Personen ----------
+  /** Folgt den Speicher-Kanälen (Revisionen, Metadaten, Mitglieder) wie Docs (session.artifacts.follow). */
+  function useFollow(channels, onEvents, onRevoked) {
+    const cb = React.useRef({ onEvents, onRevoked });
+    cb.current = { onEvents, onRevoked };
+    const key = channels.filter(Boolean).sort().join(":");
+    React.useEffect(() => {
+      const follow = getSession()?.artifacts?.follow;
+      if (!key || !follow) return undefined;
+      return follow(key.split(":"), (events) => cb.current.onEvents?.(events), (lost) => cb.current.onRevoked?.(lost));
+    }, [key]);
+  }
+  /** true, wenn die Live-Verbindung gerade unterbrochen ist (dann zeigen wir „Neu laden“). */
+  function useLiveInterrupted() {
+    const live = getSession()?.live;
+    return React.useSyncExternalStore(live?.subscribe ?? noSub, () => {
+      const st = live?.snapshot?.()?.status;
+      return st === "retrying" || st === "error" || st === "unavailable";
+    });
+  }
+  function useProfiles(keys) {
+    const p = getSession()?.profiles;
+    const snap = React.useSyncExternalStore(p?.subscribe ?? noSub, () => p?.snapshot?.() ?? EMPTY);
+    const want = [...new Set(keys.filter(Boolean))].sort().join(",");
+    React.useEffect(() => { if (want) { try { void p?.ensure?.(want.split(","))?.catch?.(() => {}); } catch { /* Namen optional */ } } }, [want]);
+    return snap;
+  }
+  function person(profiles, pk) {
+    const s = getSession();
+    const prof = profiles.get?.(pk);
+    const name = pk === s?.viewer ? "Du" : prof?.displayName || prof?.name || (pk ? pk.slice(0, 8) + "…" : "Unbekannt");
+    const raw = typeof prof?.picture === "string" ? prof.picture : undefined;
+    let picture;
+    try { picture = raw?.startsWith("data:") ? raw : raw ? s?.media?.(raw, "small") ?? (raw.startsWith("https:") ? raw : undefined) : undefined; } catch { picture = undefined; }
+    return { name, picture, isAgent: !!prof?.isAgent || !!prof?.bot };
+  }
+  function Author({ pk, avatarOnly = false }) {
+    const profiles = useProfiles([pk]);
+    const p = person(profiles, pk);
+    return h("span", { className: "uds-sl-byline" },
+      ui?.Avatar ? h(ui.Avatar, { src: p.picture, alt: "", fallback: p.name, size: "compact", shape: p.isAgent ? "squircle" : "circle" })
+        : h("span", { className: "uds-sl-avatar", "aria-hidden": "true" }, p.name.slice(0, 1).toUpperCase()),
+      h("span", { className: avatarOnly ? "uds-sr-only" : undefined }, p.name));
+  }
+  function Time({ sec }) {
+    if (!sec) return null;
+    if (ui?.RelativeTime) return h(ui.RelativeTime, { time: sec });
+    const d = new Date(sec * 1000);
+    const min = Math.round((Date.now() - d.getTime()) / 60000);
+    const text = min < 1 ? "gerade eben" : min < 60 ? `vor ${min} Min.` : min < 24 * 60 ? `vor ${Math.round(min / 60)} Std.` : kit.when(sec);
+    return h("time", { dateTime: d.toISOString(), title: d.toLocaleString("de-DE", { dateStyle: "full", timeStyle: "short" }) }, text);
+  }
+
+  // Dialog des Hosts (Portal, Fokus, Escape); ohne Host ein schwebendes Feld.
+  function Modal({ title, description, onClose, actions, children, preventClose }) {
+    if (ui?.Dialog) return h(ui.Dialog, { open: true, onOpenChange: (o) => { if (!o) onClose(); }, title, description, actions, preventClose }, children);
+    return h("div", { role: "dialog", "aria-label": title, className: "uds-sl-picker" },
+      h("div", { className: "uds-sl-row", style: { justifyContent: "space-between" } }, h("strong", null, title), h(kit.IconBtn, { icon: "x", label: "Schließen", onClick: onClose })),
+      description ? h("p", { className: "text-body-sm text-subtle", style: { margin: 0 } }, description) : null,
+      children,
+      actions ? h("div", { className: "uds-sl-row", style: { justifyContent: "flex-end" } }, actions) : null);
+  }
+  // Aktionsmenü (Host-Menu); ohne Host einfache Knöpfe.
+  function Actions({ label, icon = "dots", items }) {
+    const shown = items.filter(Boolean);
+    if (ui?.Menu) return h(ui.Menu, { "aria-label": label, icon: h(Icon, { name: icon }), align: "end", items: shown.map((i) => (i.kind && !ui.menuItemKinds ? { label: i.label, onSelect: () => i.onCheckedChange?.(!i.checked) } : i)).filter((i) => i.kind !== "separator" || ui.menuItemKinds) });
+    return h("span", { className: "uds-sl-row" }, ...shown.filter((i) => i.kind !== "separator").map((i) =>
+      h(Btn, { key: i.label, size: "sm", variant: i.tone === "destructive" ? "destructive" : "subtle", pressed: i.checked, disabled: i.disabled, onClick: i.kind === "checkbox" ? () => i.onCheckedChange(!i.checked) : i.onSelect }, i.label)));
   }
 
   // ---------- Eine Presenton-Folie in eigener React-Wurzel ----------
@@ -71,8 +162,7 @@ export function setupV2(ctx, kit, getSession) {
     const [tpl, setTpl] = React.useState(null);
     const [error, setError] = React.useState("");
     React.useEffect(() => { loadTemplate(template).then(setTpl).catch((e) => setError(errText(e))); }, [template]);
-    return h("div", { role: "dialog", "aria-label": "Folie hinzufügen", className: "uds-sl-picker" },
-      h("div", { className: "uds-sl-row", style: { justifyContent: "space-between" } }, h("strong", null, "Layout wählen"), h(kit.IconBtn, { icon: "x", label: "Schließen", onClick: onClose })),
+    return h(Modal, { title: "Folie hinzufügen", description: "Wähle ein Layout der Vorlage.", onClose },
       error ? h("p", { role: "alert", className: "uds-error" }, error) : null,
       !tpl ? h("p", { role: "status", className: "text-body-sm text-subtle" }, "Vorlage lädt …") :
         h("div", { className: "uds-sl-grid" }, ...tpl.layouts.map((l) => h("button", { key: l.id, type: "button", className: "uds-sl-pick", title: l.id, onClick: () => onPick(l) },
@@ -91,7 +181,7 @@ export function setupV2(ctx, kit, getSession) {
     const [first, setFirst] = React.useState(null);
     React.useEffect(() => { loadTemplate(t.id).then((x) => setFirst(x.layouts[0])).catch(() => {}); }, [t.id]);
     return h("button", { type: "button", className: "uds-sl-pick", disabled: busy, onClick: () => onPick(t.id) },
-      first ? h(PSlide, { template: t.id, slide: { id: "tpl-" + t.id, ui: first }, scale: 220 / SLIDE_W }) : h("span", { style: { width: 220, height: 124, display: "block" } }),
+      first ? h(PSlide, { template: t.id, slide: { id: "tpl-" + t.id, ui: first }, scale: 200 / SLIDE_W }) : h("span", { style: { width: 200, height: 113, display: "block" } }),
       h("span", null, t.name));
   }
 
@@ -129,14 +219,74 @@ export function setupV2(ctx, kit, getSession) {
   }
 
   // ---------- Teilen ----------
+  // Wie Docs: der Mitglieder-Dialog des Hosts, Rollen über unseren Speicher (guest = nur lesen,
+  // member = bearbeiten, admin = darf teilen) und „Allgemeiner Zugriff“ (privat oder Community: nur ansehen).
+  function guardedAccess(s, d) {
+    const det = s.channelDetails;
+    const guard = async (channel, signal) => {
+      if (channel !== d.channel) throw new Error("Dieser Speicher gehört nicht zu diesem Foliensatz.");
+      await store.sharing(d, signal);
+    };
+    return {
+      available: det.available, subscribe: det.subscribe, snapshot: det.snapshot,
+      async load(channel, signal) { await guard(channel, signal); return det.load(channel, signal); },
+      async save(base, draft, signal, active) {
+        if (draft.visibility !== "private" && !(draft.visibility === "public" && draft.joinRole === "guest"))
+          throw new Error("Wähle „Privat“ oder „Community: nur ansehen“.");
+        await guard(base.channelId, signal);
+        return det.save(base, draft, signal, active);
+      },
+      async check(channel, signal) { await guard(channel, signal); return det.check(channel, signal); },
+    };
+  }
+  function HostShare({ d, trigger, onClose }) {
+    const s = getSession();
+    const { MembersDialog, GeneralAccess } = hostUi();
+    const adm = s.memberAdministration;
+    const roles = React.useSyncExternalStore(adm?.subscribe ?? noSub, () => adm?.snapshot?.(d.channel));
+    const access = React.useMemo(() => (s.channelDetails ? guardedAccess(s, d) : null), [s, d.channel, d.id]);
+    const attempt = React.useSyncExternalStore(access?.subscribe ?? noSub, () => access?.snapshot?.(d.channel));
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    React.useEffect(() => { void adm?.refresh?.(d.channel)?.catch?.(() => {}); }, [d.channel]);
+    const change = async (c, signal) => {
+      if (c.role === "owner") throw new Error("Der Besitz eines Foliensatzes kann nicht übertragen werden.");
+      setBusy(true); setError("");
+      try {
+        const acc = c.role === "remove" ? "remove" : c.role === "guest" ? "read" : c.role === "admin" ? "admin" : "edit";
+        await store.share(d, c.pubkey, acc, signal, { expectedRole: c.expectedRole });
+        await adm?.refresh?.(d.channel);
+      } catch (e) { setError(errText(e)); throw e; } finally { setBusy(false); }
+    };
+    return h(MembersDialog, {
+      session: s, channelId: d.channel, trigger, close: onClose,
+      title: "Foliensatz teilen", nonMemberLabel: "Nicht in diesem Foliensatz",
+      description: "Der Zugriff umfasst den aktuellen Foliensatz und alle gespeicherten Fassungen.",
+      shareLink: presentationLink(d),
+      memberActions: { canAdd: roles?.status === "ready" && !!roles.authority?.canManage, pending: busy || attempt?.status === "saving", change },
+      accessSettings: h("div", { className: "uds-sl-stack" },
+        error ? h("p", { role: "alert", className: "uds-error" }, error) : null,
+        GeneralAccess && access ? h(GeneralAccess, {
+          capability: access, recovery: s.recovery, channelId: d.channel,
+          ...(s.channels?.get?.(d.channel) ? { channel: s.channels.get(d.channel) } : {}),
+          policy: {
+            subject: "Foliensatz", allowPublic: false,
+            visibilityDescription: (v) => (v === "public"
+              ? "Alle in dieser Community können den Foliensatz und alle gespeicherten Fassungen ansehen."
+              : "Nur Mitglieder des Foliensatzes sehen ihn und alle gespeicherten Fassungen."),
+          },
+        }) : null),
+    });
+  }
+  // Ersatz ohne Host-Dialog (Testseite, ältere Buzz-Versionen).
   function ShareDialog({ d, onClose }) {
     const [state, setState] = React.useState(null);
     const [who, setWho] = React.useState("");
     const [access, setAccess] = React.useState("edit");
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState("");
-    const profiles = getSession()?.profiles;
-    const nameOf = (pk) => profiles?.snapshot?.()?.get?.(pk)?.displayName || profiles?.snapshot?.()?.get?.(pk)?.name || pk.slice(0, 10) + "…";
+    const profiles = useProfiles(state ? Object.keys(state.roles) : []);
+    const nameOf = (pk) => person(profiles, pk).name;
     const load = () => store.sharing(d).then(setState).catch((e) => setError(errText(e)));
     React.useEffect(() => { void load(); }, [d.channel]);
     const run = async (pk, acc) => {
@@ -146,17 +296,15 @@ export function setupV2(ctx, kit, getSession) {
     const key = () => {
       const v = who.trim();
       if (/^[0-9a-f]{64}$/.test(v)) return v;
-      const hit = [...(profiles?.snapshot?.()?.entries?.() ?? [])].find(([, p]) => [p?.displayName, p?.name].some((x) => x && x.toLowerCase() === v.toLowerCase()));
+      const hit = [...(profiles.entries?.() ?? [])].find(([, p]) => [p?.displayName, p?.name].some((x) => x && x.toLowerCase() === v.toLowerCase()));
       return hit?.[0];
     };
     const people = state ? Object.entries(state.roles) : [];
-    return h("div", { role: "dialog", "aria-label": "Foliensatz teilen", className: "uds-sl-picker" },
-      h("div", { className: "uds-sl-row", style: { justifyContent: "space-between" } }, h("strong", null, "Teilen"), h(kit.IconBtn, { icon: "x", label: "Schließen", onClick: onClose })),
-      h("p", { className: "text-body-sm text-subtle", style: { margin: 0 } }, "Neue Foliensätze sind privat. Nur Personen in dieser Liste sehen ihn; ein Link allein gibt keinen Zugriff."),
+    return h(Modal, { title: "Foliensatz teilen", description: "Neue Foliensätze sind privat. Nur Personen in dieser Liste sehen ihn; ein Link allein gibt keinen Zugriff.", onClose },
       error ? h("p", { role: "alert", className: "uds-error" }, error) : null,
       !state ? h("p", { role: "status" }, "Lädt …") : h("ul", { className: "uds-sl-people" }, ...people.map(([pk, role]) => {
         const acc = role === "owner" ? "owner" : role === "admin" ? "admin" : role === "guest" ? "read" : "edit";
-        return h("li", { key: pk }, h("span", null, nameOf(pk)),
+        return h("li", { key: pk }, h(Author, { pk }),
           acc === "owner" || !state.canShare || pk === getSession()?.viewer ? h("span", { className: "text-body-sm text-subtle" }, ROLE_TEXT[acc]) :
             h("span", { className: "uds-sl-row" },
               h("select", { "aria-label": "Freigabe für " + nameOf(pk), value: acc, disabled: busy, onChange: (e) => run(pk, e.target.value) },
@@ -170,52 +318,82 @@ export function setupV2(ctx, kit, getSession) {
   }
 
   // ---------- Verlauf ----------
-  function HistoryDialog({ d, onRestore, onClose }) {
+  function HistoryDialog({ d, canEdit, onRestore, onClose }) {
     const [list, setList] = React.useState(null);
     const [error, setError] = React.useState("");
     React.useEffect(() => { store.history(d).then(setList).catch((e) => setError(errText(e))); }, [d.revision]);
     const back = async (r) => { try { const full = await store.revision(d, r.revision); if (full) onRestore(full.deck, full.title); } catch (e) { setError(errText(e)); } };
-    return h("div", { role: "dialog", "aria-label": "Verlauf", className: "uds-sl-picker" },
-      h("div", { className: "uds-sl-row", style: { justifyContent: "space-between" } }, h("strong", null, "Verlauf"), h(kit.IconBtn, { icon: "x", label: "Schließen", onClick: onClose })),
+    return h(Modal, { title: "Verlauf", description: "Wiederherstellen legt eine neue Fassung an; der Verlauf bleibt erhalten.", onClose },
       error ? h("p", { role: "alert", className: "uds-error" }, error) : null,
       !list ? h("p", { role: "status" }, "Lädt …") : h("ul", { className: "uds-sl-people" }, ...list.map((r, k) => h("li", { key: r.revision },
-        h("span", null, `${kit.when(r.updatedAt)} · ${r.deleted ? "in den Papierkorb" : r.count + " Folien"}`),
-        k === 0 || r.deleted ? h("span", { className: "text-body-sm text-subtle" }, k === 0 ? "aktuell" : "") : h(Btn, { size: "sm", onClick: () => back(r) }, "Wiederherstellen")))));
+        h("span", { className: "uds-sl-byline" }, h(Author, { pk: r.editor, avatarOnly: true }), h(Time, { sec: r.updatedAt }), h("span", { className: "text-subtle" }, "· ", r.deleted ? "in den Papierkorb gelegt" : r.count + " Folien")),
+        k === 0 || r.deleted || !canEdit ? h("span", { className: "text-body-sm text-subtle" }, k === 0 ? "aktuell" : "") : h(Btn, { size: "sm", onClick: () => back(r) }, "Wiederherstellen")))));
   }
 
   // ---------- Editor ----------
-  function Editor({ channel, id, onBack }) {
+  // compact: neben dem Chat (ohne Zurück); onTitle meldet den Titel für den Tab.
+  function Editor({ channel, id, onBack, compact = false, onTitle }) {
     const [d, setD] = React.useState(null);
     const [error, setError] = React.useState("");
+    const [notice, setNotice] = React.useState("");
     const [cur, setCur] = React.useState(0);
     const [status, setStatus] = React.useState("");
     const [dialog, setDialog] = React.useState(null);
     const [show, setShow] = React.useState(false);
-    const [canEdit, setCanEdit] = React.useState(true);
+    const [me, setMe] = React.useState(undefined);
+    const [revoked, setRevoked] = React.useState(false);
     const pending = React.useRef(null);
     const timer = React.useRef(0);
     const saving = React.useRef(Promise.resolve());
+    const inflight = React.useRef(0);
+    const mine = React.useRef(new Set());
+    const latest = React.useRef(null);
+    latest.current = d;
+    const shareTrigger = React.useRef(null);
     const [stageRef, stageW] = useWidth();
+    const interrupted = useLiveInterrupted();
+    const canEdit = !revoked && !!me && me !== "read" && !d?.deleted;
 
+    const loadSharing = React.useCallback((signal) => store.sharing({ channel, id }, signal).then((s) => setMe(s.me ?? "read")).catch(() => setMe((m) => m ?? "read")), [channel, id]);
+    const refresh = React.useCallback(async () => {
+      try {
+        const fresh = await store.get(channel, id);
+        if (!fresh) { setError("Foliensatz nicht gefunden oder nicht mehr für dich freigegeben."); return; }
+        // Eigene ungespeicherte Änderungen nicht überschreiben; das Speichern führt dann pro Folie zusammen.
+        if (pending.current || inflight.current || fresh.revision === latest.current?.revision) return;
+        const by = fresh.editor !== getSession()?.viewer ? fresh.editor : null;
+        setD(fresh);
+        if (by) setNotice(by);
+      } catch (e) { setError(errText(e)); }
+    }, [channel, id]);
     React.useEffect(() => {
       const ac = new AbortController();
       store.get(channel, id, ac.signal).then((x) => { if (!x) setError("Foliensatz nicht gefunden oder nicht für dich freigegeben."); else setD(x); }).catch((e) => setError(errText(e)));
-      store.sharing({ channel, id }, ac.signal).then((s) => setCanEdit(s.me && s.me !== "read")).catch(() => {});
+      void loadSharing(ac.signal);
       return () => ac.abort();
     }, [channel, id]);
+    React.useEffect(() => { if (d) onTitle?.(d.title); }, [d?.title]);
+    // Live wie Docs: neue Revisionen anderer übernehmen, Rollenänderungen sofort anwenden.
+    useFollow([channel], (events) => {
+      if (events.some((e) => e.kind === 45010 && tagOf(e, "d") === id && !mine.current.has(e.id) && e.id !== latest.current?.revision)) void refresh();
+      if (events.some((e) => e.kind === 39002 || e.kind === 39000)) void loadSharing();
+    }, () => { setRevoked(true); setError("Dein Zugriff auf diesen Foliensatz wurde entfernt."); });
 
     const flush = React.useCallback(() => {
       clearTimeout(timer.current);
       const job = pending.current;
       if (!job) return saving.current;
       pending.current = null;
+      inflight.current++;
       setStatus("Speichert …");
       saving.current = saving.current.then(async () => {
         try {
           const out = await store.save(job.base, job.deck, undefined, job.title);
-          setD((prev) => ({ ...out, deck: prev && !pending.current && !out.merged ? prev.deck : out.deck }));
-          setStatus(out.merged ? "Gespeichert (mit Änderungen anderer zusammengeführt)" : "Gespeichert");
-        } catch (e) { setStatus(""); setError("Speichern fehlgeschlagen: " + errText(e)); }
+          mine.current.add(out.revision);
+          setD((prev) => ({ ...out, deck: prev && !pending.current && !out.merged ? prev.deck : out.deck, title: pending.current ? prev.title : out.title }));
+          setStatus(out.merged ? "Mit Änderungen anderer zusammengeführt" : "");
+        } catch (e) { setStatus("Speichern pausiert"); setError("Speichern fehlgeschlagen; deine Fassung bleibt erhalten. " + errText(e)); pending.current = pending.current ?? job; }
+        finally { inflight.current--; }
       });
       return saving.current;
     }, []);
@@ -226,29 +404,41 @@ export function setupV2(ctx, kit, getSession) {
         pending.current = { base: pending.current?.base ?? prev, deck, title: title ?? pending.current?.title ?? prev.title };
         clearTimeout(timer.current);
         timer.current = setTimeout(() => void flush(), SAVE_DELAY);
-        setStatus("Ungespeichert");
+        setStatus("Ungespeicherte Änderungen");
         return { ...prev, deck, ...(title !== undefined ? { title } : {}) };
       });
     };
-
-    if (error && !d) return h(kit.Plain, { label: "Folien" }, h(kit.Header, { title: "Folien", onBack }), h(kit.Body, null, h("p", { role: "alert", className: "uds-error" }, error)));
-    if (!d) return h(kit.Plain, { label: "Folien" }, h(kit.Header, { title: "Folien", onBack }), h(kit.Body, null, h("p", { role: "status" }, "Lädt …")));
+    const header = (title) => compact ? null : h(kit.Header, { title, onBack, backLabel: "Alle Foliensätze" });
+    if (error && !d) return h(kit.Plain, { label: "Folien" }, header("Folien"), h(kit.Body, null, h("p", { role: "alert", className: "uds-error" }, error)));
+    if (!d) return h(kit.Plain, { label: "Folien" }, header("Folien"), h(kit.Body, null, h("p", { role: "status", className: "text-body-sm text-subtle" }, "Foliensatz lädt …")));
     const slides = d.deck.slides;
     const at = Math.min(cur, Math.max(0, slides.length - 1));
     const slide = slides[at];
     const scale = stageW ? Math.min((stageW - 48) / SLIDE_W, 1) : 0;
     const move = (k, dir) => change((deck) => { const j = k + dir; if (j < 0 || j >= deck.slides.length) return deck; [deck.slides[k], deck.slides[j]] = [deck.slides[j], deck.slides[k]]; return deck; });
+    const byline = d.deleted ? "Im Papierkorb" : !canEdit ? (me === undefined ? "" : "Nur lesen") : status;
 
-    return h(kit.Plain, { label: d.title, full: true },
+    return h("div", { className: "uds-page uds-sl-v2", "aria-label": d.title },
       h("div", { className: "uds-sl-bar" },
-        onBack ? h(kit.IconBtn, { icon: "back", label: "Zurück", onClick: async () => { await flush(); onBack(); } }) : null,
-        h("input", { className: "uds-sl-name", "aria-label": "Titel", value: d.title, disabled: !canEdit, onChange: (e) => change((x) => x, e.target.value) }),
-        h("span", { className: "text-body-sm text-subtle", role: "status" }, canEdit ? status : "Nur lesen"),
-        h("span", { style: { flex: 1 } }),
-        h(Btn, { size: "sm", onClick: () => setDialog("share") }, "Teilen"),
-        h(Btn, { size: "sm", onClick: () => setDialog("history") }, "Verlauf"),
-        h(Btn, { size: "sm", variant: "prominent", disabled: !slides.length, onClick: async () => { await flush(); setShow(true); } }, "Präsentieren")),
-      error ? h("p", { role: "alert", className: "uds-error", style: { margin: "8px 16px" } }, error, " ", h(Btn, { size: "sm", onClick: () => setError("") }, "OK")) : null,
+        onBack && !compact ? h(kit.IconBtn, { icon: "back", label: "Alle Foliensätze", onClick: async () => { await flush(); onBack(); } }) : null,
+        h("div", { className: "uds-sl-head" },
+          h("input", { className: "uds-sl-name text-heading", "aria-label": "Titel", value: d.title, readOnly: !canEdit, onChange: (e) => change((x) => x, e.target.value) }),
+          h("p", { className: "uds-sl-byline text-caption text-secondary" },
+            h(Author, { pk: d.editor }), " · ",
+            h("span", { role: "status" }, byline && byline !== "Gespeichert" ? byline : h(React.Fragment, null, "Gespeichert ", h(Time, { sec: d.updatedAt }))))),
+        h("div", { className: "uds-sl-actions" },
+          interrupted ? h(kit.IconBtn, { icon: "refresh", label: "Foliensatz neu laden", onClick: () => { void refresh(); void loadSharing(); } }) : null,
+          h("span", { ref: shareTrigger, style: { display: "contents" } }, h(kit.IconBtn, { icon: h(Icon, { name: "share" }), label: "Foliensatz teilen", disabled: revoked, onClick: () => setDialog("share") })),
+          h(Btn, { size: "sm", variant: "prominent", disabled: !slides.length, onClick: async () => { await flush(); setShow(true); } }, "Präsentieren"),
+          h(Actions, { label: "Aktionen für den Foliensatz", items: [
+            { label: "Verlauf", onSelect: () => setDialog("history") },
+            { label: "Link kopieren", onSelect: () => { void navigator.clipboard?.writeText(presentationLink(d)).catch(() => {}); } },
+            canEdit ? { label: "In den Papierkorb", tone: "destructive", onSelect: () => setDialog("delete") } : null,
+          ] }))),
+      notice ? h("p", { className: "uds-sl-notice text-body-sm", role: "status" }, h(Author, { pk: notice }), " hat den Foliensatz geändert. Du siehst jetzt die neueste Fassung.", h(Btn, { size: "sm", variant: "ghost", onClick: () => setNotice("") }, "OK")) : null,
+      error ? h("p", { role: "alert", className: "uds-error uds-sl-notice" }, error, " ", pending.current ? h(Btn, { size: "sm", onClick: () => { setError(""); void flush(); } }, "Erneut speichern") : h(Btn, { size: "sm", onClick: () => setError("") }, "OK")) : null,
+      d.deleted ? h("div", { className: "uds-sl-notice", role: "status" }, "Dieser Foliensatz liegt im Papierkorb. ",
+        me && me !== "read" ? h(Btn, { size: "sm", variant: "prominent", onClick: async () => { try { const r = await store.restore(d); mine.current.add(r.revision); setD(r); } catch (e) { setError(errText(e)); } } }, "Wiederherstellen") : null) : null,
       h("div", { className: "uds-sl-editor" },
         h("nav", { className: "uds-sl-rail", "aria-label": "Folien" },
           ...slides.map((s, k) => h("button", { key: s.id, type: "button", className: "uds-sl-thumb", "aria-current": k === at, "aria-label": `Folie ${k + 1}`, onClick: () => setCur(k) },
@@ -256,71 +446,156 @@ export function setupV2(ctx, kit, getSession) {
           canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null),
         h("div", { ref: stageRef, className: "uds-sl-stage" },
           slide && scale ? h(PSlide, { key: slide.id, template: d.deck.template, slide, scale, edit: canEdit,
-            onChange: (ui) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = ui; return deck; }) })
-            : !slides.length ? h(kit.EmptyState, { title: "Noch keine Folien", description: "Füge links eine Folie hinzu." }) : null),
+            onChange: (ui2) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = ui2; return deck; }) })
+            : !slides.length ? h(kit.EmptyState, { title: "Noch keine Folien", description: canEdit ? "Füge links eine Folie hinzu." : "" }) : null),
         h("aside", { className: "uds-sl-side", "aria-label": "Folie" },
-          slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", disabled: !canEdit,
+          slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", readOnly: !canEdit,
             onChange: (e) => { const v = e.target.value; change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.notes = v; return deck; }); } })) : null,
           slide && canEdit ? h("div", { className: "uds-sl-row" },
             h(Btn, { size: "sm", disabled: at === 0, onClick: () => { move(at, -1); setCur(at - 1); } }, "Nach oben"),
             h(Btn, { size: "sm", disabled: at === slides.length - 1, onClick: () => { move(at, 1); setCur(at + 1); } }, "Nach unten"),
             h(Btn, { size: "sm", onClick: () => { change((deck) => { deck.slides.splice(at + 1, 0, { ...structuredClone(slide), id: newSlideId() }); return deck; }); setCur(at + 1); } }, "Duplizieren"),
-            h(Btn, { size: "sm", onClick: () => { change((deck) => { deck.slides.splice(at, 1); return deck; }); setCur(Math.max(0, at - 1)); } }, "Löschen")) : null,
-          h("p", { className: "text-body-sm text-subtle" }, `Vorlage: ${d.deck.template} · ${slides.length} Folien`),
-          canEdit ? h(Btn, { size: "sm", onClick: async () => { await flush(); if (confirm("Foliensatz in den Papierkorb legen?")) { try { await store.trash(d); onBack?.(); } catch (e) { setError(errText(e)); } } } }, "In den Papierkorb") : null)),
+            h(Btn, { size: "sm", variant: "destructive", onClick: () => { change((deck) => { deck.slides.splice(at, 1); return deck; }); setCur(Math.max(0, at - 1)); } }, "Folie löschen")) : null,
+          h("p", { className: "text-caption text-subtle" }, `Vorlage: ${d.deck.template} · ${slides.length} Folien · #${d.shortId}`))),
       dialog === "add" ? h(LayoutPicker, { template: d.deck.template, onClose: () => setDialog(null), onPick: (l) => { change((deck) => { deck.slides.splice(at + 1, 0, slideFromLayout(l)); return deck; }); setCur(slides.length ? at + 1 : 0); setDialog(null); } }) : null,
-      dialog === "share" ? h(ShareDialog, { d, onClose: () => setDialog(null) }) : null,
-      dialog === "history" ? h(HistoryDialog, { d, onClose: () => setDialog(null), onRestore: (deck, title) => { change(() => deck, title); setDialog(null); } }) : null,
+      dialog === "share" ? (hostUi()?.MembersDialog && getSession()?.memberAdministration
+        ? h(HostShare, { d, trigger: shareTrigger, onClose: () => setDialog(null) })
+        : h(ShareDialog, { d, onClose: () => setDialog(null) })) : null,
+      dialog === "history" ? h(HistoryDialog, { d, canEdit, onClose: () => setDialog(null), onRestore: (deck, title) => { change(() => deck, title); setDialog(null); } }) : null,
+      dialog === "delete" ? h(TrashDialog, { onClose: () => setDialog(null), onConfirm: async () => { await flush(); const r = await store.trash(d); void r; setDialog(null); if (onBack && !compact) onBack(); else void refresh(); } }) : null,
       show ? h(Show, { d, start: at, onClose: () => setShow(false) }) : null);
   }
+  function TrashDialog({ onClose, onConfirm }) {
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    return h(Modal, { title: "Foliensatz in den Papierkorb legen?", description: "Du kannst ihn später wiederherstellen.", onClose, preventClose: busy,
+      actions: h(React.Fragment, null,
+        h(Btn, { variant: "ghost", disabled: busy, onClick: onClose }, "Abbrechen"),
+        h(Btn, { variant: "destructive", loading: busy, onClick: async () => { setBusy(true); setError(""); try { await onConfirm(); } catch (e) { setError(errText(e)); setBusy(false); } } }, "In den Papierkorb")) },
+      error ? h("p", { role: "alert", className: "uds-error" }, error) : null);
+  }
 
-  // ---------- Übersicht ----------
-  function Overview({ onOpen, legacy }) {
+  // ---------- Übersicht (wie die Docs-Sammlung) ----------
+  function DeckTile({ d, onOpen }) {
+    return h("li", null,
+      h("button", { type: "button", className: "uds-tile uds-sl-tile", "aria-label": d.title, onClick: onOpen },
+        h("span", { className: "uds-sl-tile-thumb", "aria-hidden": "true" },
+          d.preview?.slides?.[0] ? h(PSlide, { template: d.preview.template, slide: d.preview.slides[0], scale: 240 / SLIDE_W }) : null),
+        h("span", { className: "uds-tile-title line-clamp-2 text-card-title", dir: "auto", title: d.title }, d.title),
+        h("span", { className: "uds-sl-meta text-caption text-subtle" },
+          h(Author, { pk: d.editor, avatarOnly: true }), h(Time, { sec: d.updatedAt }), h("span", null, `· ${d.count} Folien`))));
+  }
+  function Overview({ onOpen, legacy, icon }) {
     const [list, setList] = React.useState(null);
+    const [channels, setChannels] = React.useState([]);
     const [trash, setTrash] = React.useState(false);
+    const [query, setQuery] = React.useState("");
     const [error, setError] = React.useState("");
     const [creating, setCreating] = React.useState(false);
     const [busy, setBusy] = React.useState(false);
-    const load = React.useCallback(() => { setList(null); store.list({ trash }).then(setList).catch((e) => { setError(errText(e)); setList([]); }); }, [trash]);
+    const [loading, setLoading] = React.useState(true);
+    const later = React.useRef(0);
+    const interrupted = useLiveInterrupted();
+    const load = React.useCallback(async () => {
+      setLoading(true); setError("");
+      try {
+        const [items, chans] = await Promise.all([store.list({ trash }), store.storageChannels().catch(() => [])]);
+        setList(items); setChannels(chans);
+      } catch (e) { setError(errText(e)); setList((l) => l ?? []); } finally { setLoading(false); }
+    }, [trash]);
     React.useEffect(() => { void load(); }, [load]);
+    // Live: Änderungen in den Speicher-Kanälen laden die Liste kurz danach neu (gebündelt).
+    useFollow(channels, () => { clearTimeout(later.current); later.current = setTimeout(() => void load(), 400); }, () => void load());
+    React.useEffect(() => () => clearTimeout(later.current), []);
     const create = async (template) => {
       setBusy(true); setError("");
       try {
         const t = await loadTemplate(template);
         const d = await store.create({ title: "Neuer Foliensatz", deck: { template, slides: [slideFromLayout(t.layouts[0])] } });
+        setCreating(false);
         onOpen(d);
       } catch (e) { setError(errText(e)); } finally { setBusy(false); }
     };
-    const me = getSession()?.viewer;
-    return h(kit.Plain, { label: "Folien" },
-      h(kit.Body, { wide: true },
-        h("div", { className: "uds-sl-row" },
-          h(Btn, { size: "sm", variant: "prominent", onClick: () => setCreating(!creating) }, creating ? "Abbrechen" : "Neuer Foliensatz"),
-          h(Btn, { size: "sm", pressed: trash, onClick: () => setTrash(!trash) }, trash ? "Zurück zur Liste" : "Papierkorb"),
-          h(kit.IconBtn, { icon: "refresh", label: "Aktualisieren", onClick: load }),
-          legacy ? h(Btn, { size: "sm", variant: "ghost", onClick: legacy }, "Ältere Foliensätze (pro Kanal)") : null),
-        creating ? h("section", { "aria-label": "Vorlage wählen" }, h("h2", null, "Vorlage wählen"), h(TemplatePicker, { busy, onPick: create })) : null,
-        error ? h("p", { role: "alert", className: "uds-error" }, error) : null,
-        list === null ? h("p", { role: "status", className: "text-body-sm text-subtle" }, "Lädt …")
-          : list.length ? h("ul", { className: "uds-grid", "aria-label": trash ? "Papierkorb" : "Foliensätze" }, ...list.map((d) => h(kit.Tile, {
-            key: d.id, title: d.title,
-            thumb: d.preview?.slides?.[0] ? h(PSlide, { template: d.preview.template, slide: d.preview.slides[0], scale: 220 / SLIDE_W }) : null,
-            meta: `${d.count} Folien · ${kit.when(d.updatedAt)}${d.creator && d.creator !== me ? " · geteilt" : ""}`,
-            onOpen: trash ? async () => { try { await store.restore(d); load(); } catch (e) { setError(errText(e)); } } : () => onOpen(d),
-          })))
-            : h(kit.EmptyState, { title: trash ? "Papierkorb ist leer" : "Noch keine Foliensätze", description: trash ? "" : "Neue Foliensätze sind privat. Über „Teilen“ holst du andere dazu." })));
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const visible = (list ?? []).filter((d) => words.every((w) => d.title.toLowerCase().includes(w)));
+    const filter = h(Actions, { label: "Foliensätze filtern", icon: "filter", items: [
+      { kind: "checkbox", label: "Papierkorb anzeigen", checked: trash, onCheckedChange: (v) => { setTrash(v); setQuery(""); } },
+      legacy ? { kind: "separator" } : null,
+      legacy ? { label: "Ältere Foliensätze (pro Kanal)", onSelect: legacy } : null,
+    ] });
+    return h(kit.Panel, { label: "Folien" },
+      h(kit.Header, { title: trash ? "Folien · Papierkorb" : "Folien", icon,
+        actions: interrupted || error ? h(kit.IconBtn, { icon: "refresh", label: "Foliensätze neu laden", busy: loading, onClick: load }) : null }),
+      h(kit.Body, null,
+        h(kit.Search, { value: query, onValueChange: setQuery, label: trash ? "Papierkorb durchsuchen" : "Foliensätze durchsuchen", placeholder: trash ? "Im Papierkorb suchen" : "Suchen", trailing: filter }),
+        error ? h("div", { className: "uds-sl-row" }, h("p", { role: "alert", className: "uds-error" }, error), h(Btn, { size: "sm", variant: "subtle", onClick: load }, "Erneut versuchen")) : null,
+        list && trash && !list.length ? h(kit.EmptyState, { title: "Papierkorb ist leer" }) :
+          h("ul", { className: "uds-grid uds-sl-collection", "aria-label": trash ? "Papierkorb" : "Foliensätze", "aria-busy": loading || undefined },
+            !trash && !query ? h("li", null, h("button", { type: "button", className: "uds-tile uds-new uds-sl-new", "aria-label": "Neuer Foliensatz", title: "Neuer Foliensatz", onClick: () => setCreating(true) }, h(kit.Svg, { name: "plus", size: 20 }))) : null,
+            ...visible.map((d) => h(DeckTile, { key: d.id, d,
+              onOpen: trash ? async () => { try { await store.restore(d); void load(); } catch (e) { setError(errText(e)); } } : () => onOpen(d) }))),
+        list && !trash && !list.length && !error ? h("p", { className: "text-body-sm text-subtle" }, "Neue Foliensätze sind privat. Über „Teilen“ holst du andere dazu – zum Ansehen, Bearbeiten oder Mitteilen.") : null,
+        trash && visible.length ? h("p", { className: "text-body-sm text-subtle" }, "Klick auf einen Foliensatz stellt ihn wieder her.") : null,
+        list && query && !visible.length ? h("p", { role: "status", className: "text-body-sm text-subtle" }, trash ? "Keine passenden Foliensätze im Papierkorb." : "Keine passenden Foliensätze.") : null),
+      creating ? h(Modal, { title: "Neuer Foliensatz", description: "Wähle eine Vorlage. Neue Foliensätze sind privat, bis du sie teilst.", onClose: () => setCreating(false), preventClose: busy },
+        h(TemplatePicker, { busy, onPick: create }),
+        busy ? h("p", { role: "status", className: "text-body-sm text-subtle" }, "Legt an …") : null) : null);
   }
 
-  return { store, Editor, Overview, PSlide };
+  // ---------- Karte im Chat ----------
+  function Card({ channel, id, open, text }) {
+    const [d, setD] = React.useState(undefined);
+    const load = React.useCallback(() => { store.get(channel, id).then(setD).catch(() => setD(null)); }, [channel, id]);
+    React.useEffect(() => { load(); }, [load]);
+    useFollow(d ? [channel] : [], (events) => { if (events.some((e) => e.kind === 45010 && tagOf(e, "d") === id)) load(); });
+    const Markdown = hostUi()?.Markdown;
+    const prose = text ? (Markdown ? h(Markdown, { content: text, session: getSession() }) : h("p", { style: { margin: 0, whiteSpace: "pre-wrap" } }, text)) : null;
+    if (d === undefined) return h("div", { className: "uds-sl-stack" }, prose, h("span", { className: "text-body-sm text-subtle", role: "status" }, "Foliensatz lädt …"));
+    if (!d || d.deleted) return h("div", { className: "uds-sl-stack" }, prose, h("span", { className: "text-body-sm text-subtle" }, d?.deleted ? "Dieser Foliensatz liegt im Papierkorb." : "Dieser Foliensatz ist privat oder wurde nicht mit dir geteilt."));
+    const first = d.deck.slides[0];
+    const go = () => open?.(presentationTarget(d)) || open?.(presentationLink(d));
+    return h("div", { className: "uds-sl-stack" }, prose,
+      h("button", { type: "button", onClick: go, "aria-label": `Foliensatz ${d.title} öffnen`, className: "uds-sl-card" },
+        first ? h(PSlide, { template: d.deck.template, slide: first, scale: 192 / SLIDE_W }) : null,
+        h("span", { className: "uds-sl-stack", style: { gap: 4 } }, h("strong", { className: "text-body" }, d.title),
+          h("span", { className: "uds-sl-meta text-caption text-subtle" }, h(Author, { pk: d.editor, avatarOnly: true }), h(Time, { sec: d.updatedAt }), `· ${d.deck.slides.length} Folien`),
+          h("span", { className: "text-caption", style: { color: "var(--text-link, var(--affordance-accent-prominent))" } }, "Öffnen →"))));
+  }
+
+  return { store, Editor, Overview, Card, PSlide };
 }
 
 export const V2_CSS = `
 .uds-sl-picker{position:fixed;inset:auto 24px 24px auto;z-index:1000;width:min(720px,calc(100vw - 48px));max-height:min(80vh,720px);overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);padding:var(--space-4);background:var(--surface-raised,var(--background,#fff));border:1px solid var(--border-standard);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
-.uds-sl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:var(--space-3)}
+.uds-sl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--space-3)}
 .uds-sl-pick{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:6px;justify-items:start;font-size:12px;color:var(--text-metadata)}
 .uds-sl-pick .uds-sl-host{border-radius:6px;outline:1px solid var(--border-standard)}
 .uds-sl-pick:hover .uds-sl-host,.uds-sl-pick:focus-visible .uds-sl-host{outline:2px solid var(--affordance-accent-prominent)}
 .uds-sl-people{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .uds-sl-people li{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.uds-thumb .uds-sl-host{pointer-events:none}
+.uds-sl-stack{display:flex;flex-direction:column;gap:var(--space-2)}
+.uds-sl-byline,.uds-sl-meta{display:inline-flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);margin:0}
+.uds-sl-avatar{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--affordance-subtle);font-size:11px}
+.uds-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.uds-sl-head{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.uds-sl-name{all:unset;box-sizing:border-box;width:100%;border-radius:var(--radius-control,6px);padding:0 4px;margin-inline-start:-4px;text-overflow:ellipsis}
+.uds-sl-name:not([readonly]):hover{background:var(--affordance-subtle)}
+.uds-sl-name:focus-visible{outline:2px solid var(--affordance-accent-prominent)}
+.uds-sl-actions{display:flex;align-items:center;gap:var(--space-2)}
+.uds-sl-notice{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-2) var(--space-4) 0;padding:var(--space-2) var(--space-3);border:1px solid var(--border-standard);border-radius:var(--radius-row,8px);background:var(--surface-inset-subtle,transparent)}
+.uds-sl-collection{grid-template-columns:repeat(auto-fill,minmax(min(100%,13rem),1fr))}
+.uds-sl-tile-thumb{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:var(--radius-row,8px);background:var(--affordance-subtle);margin-block-end:var(--space-1)}
+.uds-sl-tile-thumb .uds-sl-host{pointer-events:none;transform-origin:center;border-radius:4px}
+.uds-sl-tile:is(:hover,:focus-visible) .uds-sl-tile-thumb{background:var(--affordance-subtle-hover)}
+.uds-sl-new{aspect-ratio:16/9;display:grid;place-content:center;width:100%;border-radius:var(--radius-row,8px);background:var(--affordance-subtle)}
+.uds-sl-card{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;max-width:520px;padding:var(--space-3);border:1px solid var(--border-standard);border-radius:var(--radius-card,10px);background:var(--surface-panel,transparent)}
+.uds-sl-card:hover{background:var(--affordance-subtle)}
+.uds-sl-card .uds-sl-host{border-radius:6px;outline:1px solid var(--border-standard);pointer-events:none}
+.uds-sl-v2{container-type:inline-size}
+@container (max-width: 720px){
+  .uds-sl-editor{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:auto minmax(240px,1fr) auto}
+  .uds-sl-rail{flex-direction:row!important;overflow-x:auto;border-inline-end:0!important;border-block-end:1px solid var(--border-standard)}
+  .uds-sl-rail .uds-sl-thumb{flex:none}
+  .uds-sl-side{grid-column:auto!important;border-inline-start:0!important;border-block-start:1px solid var(--border-standard)}
+}
 `;

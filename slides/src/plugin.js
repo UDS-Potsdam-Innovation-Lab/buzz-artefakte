@@ -3,8 +3,8 @@
 // Agents legen Foliensätze mit eigenem Schlüssel an und ändern sie (slides_*).
 import { createStore, LAYOUTS, THEMES, cleanSlide, cleanDeck, findDeck, newSlideId, starterDeck } from "./store.js";
 import { slideHtml, slideCss, deckHtml, themeOf, W, H } from "./render.js";
-import { buzzKit } from "../../shared/buzz-kit.js";
-import { setupV2, routeOfV2, V2_CSS } from "./v2.js";
+import { buzzKit, ensureStyle } from "../../shared/buzz-kit.js";
+import { setupV2, routeOfV2, V2_CSS, PRESENTATION_TARGET, PRESENTATION_LINK, PRESENTATION_LINK_MD } from "./v2.js";
 
 export const inject = ["react", "pages", "panels", "agents", "relay", "conversation", "host"];
 
@@ -51,6 +51,7 @@ const CSS = `
 @media (max-width: 900px){.uds-sl-editor{grid-template-columns:120px minmax(0,1fr)}.uds-sl-side{grid-column:1/-1;border-inline-start:0;border-block-start:1px solid var(--border-standard)}}
 `;
 // Zusätzliche Regeln im Schatten-DOM einer bearbeitbaren Folie.
+export const SLIDES_CSS = CSS + V2_CSS;
 const HINT_CSS = `[data-field]:empty::before{content:attr(data-ph);opacity:.35}`;
 const EDIT_CSS = `
 [data-field]{cursor:text}
@@ -66,12 +67,7 @@ export function apply(ctx) {
   const session = () => ctx.relay.snapshot()?.session;
   const store = createStore(session);
   const errText = (e) => String(e?.message ?? e);
-  if (typeof document !== "undefined" && !document.getElementById("uds-slides-css")) {
-    const st = document.createElement("style");
-    st.id = "uds-slides-css";
-    st.textContent = CSS + V2_CSS;
-    document.head.appendChild(st);
-  }
+  ensureStyle("uds-slides-css", SLIDES_CSS);
 
   // Agents lesen und signieren mit dem eigenen Schlüssel (client.query/client.publish), wie im Kalender.
   const agentSession = (client) => {
@@ -429,7 +425,7 @@ export function apply(ctx) {
     if (open2) return h(v2.Editor, { key: open2.id, channel: open2.channel, id: open2.id, onBack: () => setOpen2(null) });
     if (open) return h(Editor, { key: open.id, channel: open.channel, id: open.id, icon: ICON, onBack: () => setOpen(null) });
     if (legacy) return h("div", { style: { display: "contents" } }, h("div", { style: { padding: "8px 16px" } }, h(Btn, { size: "sm", onClick: () => setLegacy(false) }, "‹ Neue Foliensätze")), h(Overview));
-    return h(v2.Overview, { onOpen: (d) => setOpen2({ channel: d.channel, id: d.id }), legacy: () => setLegacy(true) });
+    return h(v2.Overview, { icon: ICON, onOpen: (d) => setOpen2({ channel: d.channel, id: d.id }), legacy: () => setLegacy(true) });
   }
   ctx.pages.register({ id: "main", title: "Folien", primary: true, layout: "workspace", placement: "dock", icon: ICON, component: Page,
     route: { version: 1, validate: (params) => Boolean(routeOf(params) || routeOfV2(params)) } });
@@ -451,6 +447,19 @@ export function apply(ctx) {
           : list.length ? h("ul", { className: "uds-grid", "aria-label": "Foliensätze" }, ...list.map((d) => h(kit.Tile, { key: d.id, title: d.title, icon: ICON, thumb: d.preview ? h(Thumb, { deck: d.preview }) : null, meta: `${d.count} Folien · ${kit.when(d.updatedAt)}`, onOpen: () => setOpen(d.id) })))
             : h(kit.EmptyState, { icon: ICON, title: "Noch keine Foliensätze", description: "Lege einen an oder bitte einen Agent darum." })));
   }
+  // Foliensatz v2 neben dem Chat (wie Docs-Links): Ziel uds-slides:p:<speicher>:<id>.
+  function PresentationPanel({ target }) {
+    const [title, setTitle] = React.useState("Foliensatz");
+    ctx.panels.useTabTitle?.(title);
+    const m = typeof target === "string" ? PRESENTATION_TARGET.exec(target) : null;
+    if (!m) return h("p", { role: "status", style: { padding: 16 } }, "Unbekannter Foliensatz.");
+    return h(v2.Editor, { key: m[2], channel: m[1], id: m[2], compact: true, onTitle: setTitle });
+  }
+  ctx.panels.register({
+    id: "presentation", title: "Foliensatz", inline: false, keepOpen: true,
+    matches: (target) => typeof target === "string" && PRESENTATION_TARGET.test(target),
+    component: PresentationPanel,
+  });
   ctx.panels.register({
     id: "slides", title: "Folien", inline: false, keepOpen: true,
     matches: (target) => typeof target === "string" && TARGET.test(target),
@@ -483,6 +492,16 @@ export function apply(ctx) {
         h("span", { style: { display: "grid", gap: 4 } }, h("strong", { className: "text-body" }, d.title),
           h("span", { className: "text-caption text-subtle" }, `${d.deck.slides.length} Folien · #${d.shortId}`),
           h("span", { className: "text-caption", style: { color: "var(--text-link, var(--affordance-accent-prominent))" } }, "Öffnen →"))));
+  }
+  if (ctx.conversation?.registerMessage) {
+    ctx.conversation.registerMessage({
+      id: "presentation-card", title: "Foliensatz-Karten (Vorlagen)",
+      matches: (message) => typeof message?.content === "string" && PRESENTATION_LINK.test(message.content),
+      component: ({ message, open }) => {
+        const m = PRESENTATION_LINK.exec(message.content);
+        return h(v2.Card, { channel: m[1], id: m[2], open, text: message.content.replace(PRESENTATION_LINK_MD, "").replace(PRESENTATION_LINK, "").trim() });
+      },
+    });
   }
   if (ctx.conversation?.registerMessage) {
     ctx.conversation.registerMessage({

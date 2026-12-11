@@ -52,12 +52,15 @@ export async function loadFonts(families: string[]) {
   const idx = await fontIndex;
   const jobs: Promise<unknown>[] = [];
   for (const fam of new Set(families)) {
-    for (const f of idx[fam] ?? []) {
+    const list = idx[fam] ?? [];
+    for (const f of list) {
+      // Nur eine Stärke pro Stil (auch doppelte Dateien): für alle Stärken eintragen (sonst künstliches Fett in WebKit, siehe shims/fonts.ts).
+      const weight = new Set(list.filter((x) => (x.style || "normal") === (f.style || "normal")).map((x) => x.weight)).size === 1 ? "1 1000" : f.weight;
       const key = `${fam}|${f.file}`;
       if (loadedFaces.has(key)) continue;
       loadedFaces.add(key);
       jobs.push(getBytes(`${bridge.assetBase}/${encodeURI(f.file)}`).then(async (b) => {
-        const face = new FontFace(fam, b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, { weight: f.weight, style: f.style });
+        const face = new FontFace(fam, b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer, { weight, style: f.style });
         await face.load();
         (document.fonts as any).add(face);
       }).catch(() => loadedFaces.delete(key)));

@@ -1,5 +1,6 @@
 // Testseite: rendert alle Layouts einer Presenton-Vorlage mit dem gebündelten Editor (ohne Buzz).
 import { mountSlide, bridge } from "../../src/presenton/editor";
+import { loadFonts } from "../../src/presenton/assets";
 const params = new URLSearchParams(location.search);
 const tpl = params.get("t") ?? "general";
 const edit = params.get("edit") === "1";
@@ -7,6 +8,7 @@ bridge.assetBase = params.get("base") ?? "https://raw.githubusercontent.com/janr
 bridge.template = tpl;
 (async () => {
   const t = await (await fetch(`${bridge.assetBase}/${tpl}/template.json`)).json();
+  await loadFonts(Object.keys(t.fonts ?? {})); // wie im Plugin: Schriften aus fonts.json
   const root = document.getElementById("root")!;
   const only = params.get("i");
   t.layouts.forEach((layout: any, i: number) => {

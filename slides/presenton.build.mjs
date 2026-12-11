@@ -20,6 +20,9 @@ const PATCHES = [
   // Schriften: /vendor/fonts/… liegt im Vorlagen-Repo unter _shared/fonts/…
   ["components/slide-editor/text/local-fonts.ts", "function fontSource(sourceUrl: string) {",
     "import { resolveFontUrl as __udsFont } from \"" + path.join(shims, "api.ts") + "\";\nfunction fontSource(sourceUrl: string) {\n  sourceUrl = __udsFont(sourceUrl);"],
+  // Schriften nicht per @font-face-URL (CSP der App blockiert das), sondern als FontFace aus Bytes der Host-Anfrage.
+  ["components/slide-editor/text/local-fonts.ts", "function ensureFontOptionLoaded(fontOption: LocalFontOption) {\n  if (typeof document === \"undefined\") return null;",
+    "import { udsLoadFontOption as __udsLoadFont } from \"" + path.join(shims, "fonts.ts") + "\";\nfunction ensureFontOptionLoaded(fontOption: LocalFontOption) {\n  if (typeof document === \"undefined\") return null;\n  return __udsLoadFont(fontOption);"],
 ];
 // Overlays in einen Container mit Klasse .uds-presenton statt direkt in document.body.
 const PORTAL_IMPORT = `import { udsPortalRoot as __udsPortal } from ${JSON.stringify(path.join(shims, "portal.ts"))};\n`;

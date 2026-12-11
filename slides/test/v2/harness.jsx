@@ -1,25 +1,30 @@
 // Testseite für die v2-Oberfläche ohne Buzz: echtes Plugin-UI (setupV2) mit nachgebautem Relay.
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { buzzKit } from "../../../shared/buzz-kit.js";
-import { setupV2, V2_CSS } from "../../src/v2.js";
+import { buzzKit, ensureStyle } from "../../../shared/buzz-kit.js";
+import { setupV2 } from "../../src/v2.js";
+import { SLIDES_CSS } from "../../src/plugin.js";
 import { fakeRelay, ME, BOB } from "../fake-relay.mjs";
+import { createDeckStore } from "../../src/deck-store.js";
 
 const params = new URLSearchParams(location.search);
 const relay = fakeRelay();
 window.relay = relay;
 let viewer = params.get("as") === "bob" ? BOB : ME;
-const ctx = { react: React, reflect: { get: () => undefined }, relay: { snapshot: () => ({ session: relay.session(viewer) }) } };
+// Wie in Buzz: Vorlagen-Dateien nur über ctx.host.requestBytes (index-host.html hat die CSP der App, der Test reicht window.hostBytes durch).
+const host = window.hostBytes ? { requestBytes: async ({ url, maxBytes }) => { const r = await window.hostBytes(url); const body = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)); if (body.length > maxBytes) throw new Error("zu groß"); return { status: r.status, headers: {}, body }; } } : undefined;
+const ctx = { react: React, host, reflect: { get: () => undefined }, relay: { snapshot: () => ({ session: relay.session(viewer) }) } };
 const kit = buzzKit(ctx);
 const v2 = setupV2(ctx, kit, () => relay.session(viewer));
-window.v2store = v2.store; window.setViewer = (v) => { viewer = v === "bob" ? BOB : ME; };
-const st = document.createElement("style"); st.textContent = V2_CSS + `.uds-sl-editor{flex:1;min-height:0;display:grid;grid-template-columns:184px minmax(0,1fr) 260px}.uds-sl-rail{overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}.uds-sl-thumb{all:unset;display:grid;grid-template-columns:18px 1fr;gap:6px;cursor:pointer}.uds-sl-thumb[aria-current=true] .uds-sl-host{outline:2px solid #7a5af8}.uds-sl-stage{display:flex;align-items:center;justify-content:center;padding:16px;background:#eee;min-width:0}.uds-sl-side{padding:12px;display:flex;flex-direction:column;gap:12px}.uds-sl-bar{display:flex;gap:8px;align-items:center;padding:8px 16px;border-bottom:1px solid #ddd}.uds-sl-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.uds-page{display:flex;flex-direction:column;height:100vh}.uds-grid{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;padding:0}.uds-sl-show{position:fixed;inset:0;background:#000;display:flex;align-items:center;justify-content:center;z-index:5}`;
-document.head.append(st);
+window.v2store = v2.store; window.storeFor = (who) => createDeckStore(() => relay.session(who === "bob" ? BOB : ME)); window.setViewer = (v) => { viewer = v === "bob" ? BOB : ME; };
+// Echtes Plugin-CSS (wie in Buzz), kein eigenes Test-CSS: das Host-CSS der Buzz-App lädt index.html (host.css, siehe test/v2/host-css.mjs).
+ensureStyle("uds-slides-css", SLIDES_CSS);
+document.documentElement.dataset.colorMode = params.get("mode") === "light" ? "light" : "dark";
 
 function App() {
   const [open, setOpen] = React.useState(null);
   window.openDeck = setOpen;
   return open ? <v2.Editor key={open.id} channel={open.channel} id={open.id} onBack={() => setOpen(null)} /> : <v2.Overview onOpen={(d) => setOpen(d)} />;
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<div className="shell-background" style={{ height: "100vh", background: "var(--surface-panel)", color: "var(--text-standard)" }}><App /></div>);
 window.ready = true;

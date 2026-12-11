@@ -242,13 +242,15 @@ export function createDeckStore(getSession) {
     return { ...state, me: accessOf(mine), canShare: mine === "owner" || mine === "admin" };
   }
   /** access: "read" | "edit" | "admin" | "remove" */
-  async function share(d, pubkey, access, signal) {
+  async function share(d, pubkey, access, signal, { expectedRole } = {}) {
     const s = session();
     if (!PUBKEY.test(pubkey ?? "")) throw new Error("Ungültiger Schlüssel.");
     const state = await sharing(d, signal);
     if (!state.canShare) throw new Error("Du darfst diesen Foliensatz nicht teilen.");
     if (pubkey === s.viewer || state.roles[pubkey] === "owner") throw new Error("Diese Freigabe kannst du nicht ändern.");
     const previous = state.roles[pubkey];
+    if (expectedRole !== undefined && (expectedRole === "absent" || expectedRole === "none" ? !!previous : previous !== expectedRole))
+      throw new Error("Die Freigabe dieser Person hat sich inzwischen geändert. Bitte neu laden.");
     const role = access === "remove" ? "remove" : ACCESS[access];
     if (!role) throw new Error("Unbekannte Freigabe: " + access);
     if (previous) {
