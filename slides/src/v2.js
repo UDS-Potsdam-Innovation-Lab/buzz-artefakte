@@ -5,6 +5,7 @@
 // Die Folien selbst rendert Presentons Konva-Oberfläche in eigenen React-Wurzeln (mountSlide);
 // alles Drumherum nutzt das React und die Bedienelemente der Buzz-App.
 import { agentsIn, aiMessage } from "./ai-request.js";
+import { moveSlides, nudgeSlides, duplicateSlides, deleteSlides, selectAfterClick, createHistory } from "./rail.js";
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
 import { mountSlide, bridge, SLIDE_W, SLIDE_H, hasExternalImages } from "./presenton/editor";
 import { listTemplates, loadTemplate } from "./presenton/assets";
@@ -33,6 +34,8 @@ const ICONS = {
   dots: ["M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"],
   filter: ["M4 4h16v2.172a2 2 0 0 1 -.586 1.414l-4.414 4.414v7l-6 2v-8.5l-4.48 -4.928a2 2 0 0 1 -.52 -1.345v-2.227z"],
   play: ["M7 4v16l13 -8z"],
+  undo: ["M9 14l-4 -4l4 -4", "M5 10h11a4 4 0 1 1 0 8h-1"],
+  redo: ["M15 14l4 -4l-4 -4", "M19 10h-11a4 4 0 1 0 0 8h1"],
   text: ["M6 4l12 0", "M12 4l0 16"],
   image: ["M15 8h.01", "M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z", "M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5", "M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"],
   rect: ["M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14z"],
@@ -489,6 +492,33 @@ export function setupV2(ctx, kit, getSession) {
     const [cur, setCur] = React.useState(0);
     const [status, setStatus] = React.useState("");
     const [dialog, setDialog] = React.useState(null);
+    const [exp, setExp] = React.useState("");
+    const exporting = React.useRef(false);
+    // Rückgängig/Wiederholen für den ganzen Satz; Auswahl in der Folienleiste (ids), Anker für ⇧-Klick.
+    const hist = React.useRef(null);
+    if (!hist.current) hist.current = createHistory();
+    const [, histTick] = React.useReducer((x) => x + 1, 0);
+    const [sel, setSel] = React.useState([]);
+    const anchor = React.useRef("");
+    const [drop, setDrop] = React.useState(null);
+    const dragIds = React.useRef(null);
+    const railRef = React.useRef(null);
+    const doExport = async (kind) => {
+      if (exporting.current) return;
+      exporting.current = true;
+      try { await flush(); } catch { /* Fehler zeigt flush selbst */ }
+      const n = d.deck.slides?.length ?? 0;
+      setExp(`Export wird vorbereitet … (0 von ${n})`);
+      try {
+        const m = await import("./export-v2.js");
+        const step = (k, all) => setExp(`Exportiere Folie ${k} von ${all} …`);
+        const blob = kind === "pdf" ? await m.deckToPdf(d.title, d.deck, step) : await m.deckToPptxV2(d.title, d.deck, step);
+        m.download(blob, m.safeName(d.title) + (kind === "pdf" ? ".pdf" : ".pptx"));
+        setExp(kind === "pdf" ? "PDF gespeichert." : "PowerPoint gespeichert. Texte sind bearbeitbar, Bilder und Formen liegen als Folienbild darunter.");
+        setTimeout(() => setExp((v) => (/gespeichert/.test(v) ? "" : v)), 8000);
+      } catch (e) { setExp(""); setError("Export fehlgeschlagen: " + errText(e)); }
+      finally { exporting.current = false; }
+    };
     const [show, setShow] = React.useState(false);
     const [me, setMe] = React.useState(undefined);
     const [shareOk, setShareOk] = React.useState(false);
@@ -513,6 +543,7 @@ export function setupV2(ctx, kit, getSession) {
         // Eigene ungespeicherte Änderungen nicht überschreiben; das Speichern führt dann pro Folie zusammen.
         if (pending.current || inflight.current || fresh.revision === latest.current?.revision) return;
         const by = fresh.editor !== getSession()?.viewer ? fresh.editor : null;
+        hist.current.clear(); histTick();
         setD(fresh);
         if (by) setNotice(by);
       } catch (e) { setError(errText(e)); }
@@ -560,9 +591,10 @@ export function setupV2(ctx, kit, getSession) {
       return saving.current;
     }, [channel, id]);
     React.useEffect(() => () => { void flush(); }, [flush]);
-    const change = (fn, title) => {
+    const change = (fn, title, kind = "edit") => {
       setD((prev) => {
         const deck = cleanDeck(fn(structuredClone(prev.deck)));
+        if (kind && JSON.stringify(deck) !== JSON.stringify(prev.deck)) { hist.current.record(prev.deck, kind); queueMicrotask(histTick); }
         pending.current = { base: pending.current?.base ?? prev, deck, title: title ?? pending.current?.title ?? prev.title };
         clearTimeout(timer.current);
         timer.current = setTimeout(() => void flush(), SAVE_DELAY);
@@ -570,6 +602,33 @@ export function setupV2(ctx, kit, getSession) {
         return { ...prev, deck, ...(title !== undefined ? { title } : {}) };
       });
     };
+    const travel = (dir) => {
+      const now = latest.current?.deck;
+      const back = now && (dir < 0 ? hist.current.undo(now) : hist.current.redo(now));
+      if (!back) return false;
+      change(() => structuredClone(back), undefined, null);
+      histTick();
+      return true;
+    };
+    // Tasten: in der Folienleiste vor Presentons eigenen Kürzeln (Capture auf window), sonst ⌘Z/⇧⌘Z für den Satz,
+    // wenn weder ein Eingabefeld noch die aktive Folie (Presentons eigenes Rückgängig) die Taste genommen hat.
+    const keyRefs = React.useRef({});
+    keyRefs.current.travel = travel;
+    const pageRef = React.useRef(null);
+    React.useEffect(() => {
+      const editable = (t) => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+      const onCapture = (e) => { if (railRef.current?.contains(e.target)) keyRefs.current.rail?.(e); };
+      const onBubble = (e) => {
+        if (e.defaultPrevented || e.isComposing || editable(e.target) || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+        if (e.target !== document.body && !pageRef.current?.contains(e.target)) return;
+        const k = e.key.toLowerCase();
+        if (k !== "z" && k !== "y") return;
+        if (keyRefs.current.travel(k === "y" || e.shiftKey ? 1 : -1)) e.preventDefault();
+      };
+      window.addEventListener("keydown", onCapture, true);
+      window.addEventListener("keydown", onBubble);
+      return () => { window.removeEventListener("keydown", onCapture, true); window.removeEventListener("keydown", onBubble); };
+    }, []);
     const header = (title) => compact ? null : h(kit.Header, { title, onBack, backLabel: "Alle Foliensätze" });
     if (error && !d) return h(kit.Plain, { label: "Folien" }, header("Folien"), h(kit.Body, null, h("p", { role: "alert", className: "uds-error" }, error)));
     if (!d) return h(kit.Plain, { label: "Folien" }, header("Folien"), h(kit.Body, null, h("p", { role: "status", className: "text-body-sm text-subtle" }, "Foliensatz lädt …")));
@@ -577,10 +636,68 @@ export function setupV2(ctx, kit, getSession) {
     const at = Math.min(cur, Math.max(0, slides.length - 1));
     const slide = slides[at];
     const scale = stageW ? Math.min((stageW - 48) / SLIDE_W, 1) : 0;
-    const move = (k, dir) => change((deck) => { const j = k + dir; if (j < 0 || j >= deck.slides.length) return deck; [deck.slides[k], deck.slides[j]] = [deck.slides[j], deck.slides[k]]; return deck; });
+    const picked = (() => { const ok = sel.filter((x) => slides.some((s) => s.id === x)); return ok.length && slide && ok.includes(slide.id) ? ok : slide ? [slide.id] : []; })();
+    const goTo = (id) => { const k = d.deck.slides.findIndex((s) => s.id === id); if (k >= 0) setCur(k); };
+    const nudge = (dir) => {
+      const ids = picked, next = nudgeSlides(slides, ids, dir);
+      change((deck) => { deck.slides = nudgeSlides(deck.slides, ids, dir); return deck; }, undefined, "rail");
+      setCur(Math.max(0, next.findIndex((s) => s.id === slide?.id)));
+    };
+    const duplicate = () => {
+      const ids = picked, r = duplicateSlides(slides, ids, newSlideId);
+      // Dieselben neuen ids im gespeicherten Satz verwenden wie in der Vorschau-Rechnung.
+      change((deck) => { const it = r.ids[Symbol.iterator](); deck.slides = duplicateSlides(deck.slides, ids, () => it.next().value ?? newSlideId()).slides; return deck; }, undefined, "rail");
+      if (r.ids.length) { setSel(r.ids); anchor.current = r.ids[0]; setCur(r.slides.findIndex((s) => s.id === r.ids[0])); }
+    };
+    const remove = () => {
+      const ids = picked, r = deleteSlides(slides, ids);
+      change((deck) => { deck.slides = deleteSlides(deck.slides, ids).slides; return deck; }, undefined, "rail");
+      setCur(r.at); setSel([]); anchor.current = "";
+    };
+    const dropTo = (to) => {
+      const ids = dragIds.current ?? picked;
+      dragIds.current = null; setDrop(null);
+      const next = moveSlides(slides, ids, to);
+      if (next.every((s, i) => s.id === slides[i].id)) return;
+      change((deck) => { deck.slides = moveSlides(deck.slides, ids, to); return deck; }, undefined, "rail");
+      setSel(ids); setCur(next.findIndex((s) => s.id === (ids.includes(slide?.id) ? slide.id : ids[0])));
+    };
+    const clickThumb = (e, s, k) => {
+      e.currentTarget.focus?.(); // Safari/WebKit fokussiert Knöpfe beim Klick nicht; Tastenkürzel brauchen den Fokus in der Leiste.
+      const mode = e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "plain";
+      const r = selectAfterClick(slides, picked, anchor.current || slide?.id, s.id, mode);
+      anchor.current = r.anchor; setSel(r.selected);
+      if (mode === "toggle" && !r.selected.includes(s.id)) goTo(r.selected[r.selected.length - 1]); else setCur(k);
+    };
+    const railKey = (e) => {
+      const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
+      let done = true;
+      if (mod && key === "z") { if (!e.shiftKey) travel(-1); else travel(1); }
+      else if (mod && key === "y") travel(1);
+      else if (!canEdit) done = false;
+      else if (mod && key === "d") duplicate();
+      else if (mod && key === "a") { setSel(slides.map((s) => s.id)); anchor.current = slides[0]?.id ?? ""; }
+      else if ((e.key === "Delete" || e.key === "Backspace") && !mod) remove();
+      else if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowLeft")) nudge(-1);
+      else if (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowRight")) nudge(1);
+      else if (!e.altKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        const k = Math.max(0, Math.min(slides.length - 1, at + (e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 1)));
+        if (e.shiftKey) { const r = selectAfterClick(slides, picked, anchor.current || slide?.id, slides[k].id, "range"); setSel(r.selected); } else { setSel([slides[k].id]); anchor.current = slides[k].id; }
+        setCur(k);
+        queueMicrotask(() => railRef.current?.querySelectorAll(".uds-sl-thumb")[k]?.focus());
+      } else done = false;
+      if (done) { e.preventDefault(); e.stopPropagation(); }
+    };
+    keyRefs.current.rail = railKey;
+    const dropAt = (e, k) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      const row = railRef.current && getComputedStyle(railRef.current).flexDirection === "row";
+      const after = row ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+      return after ? k + 1 : k;
+    };
     const byline = d.deleted ? "Im Papierkorb" : !canEdit ? (me === undefined ? "" : "Nur lesen") : status;
 
-    return h("div", { className: "uds-page uds-sl-v2", "aria-label": d.title },
+    return h("div", { ref: pageRef, className: "uds-page uds-sl-v2", "aria-label": d.title },
       h("div", { className: "uds-sl-bar" },
         onBack && !compact ? h(kit.IconBtn, { icon: "back", label: "Alle Foliensätze", onClick: async () => { await flush(); onBack(); } }) : null,
         h("div", { className: "uds-sl-head" },
@@ -590,23 +707,37 @@ export function setupV2(ctx, kit, getSession) {
             h("span", { role: "status" }, byline && byline !== "Gespeichert" ? byline : h(React.Fragment, null, "Gespeichert ", h(Time, { sec: d.updatedAt }))))),
         h("div", { className: "uds-sl-actions" },
           interrupted ? h(kit.IconBtn, { icon: "refresh", label: "Foliensatz neu laden", onClick: () => { void refresh(); void loadSharing(); } }) : null,
+          canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "undo" }), label: "Rückgängig (Befehl+Z)", disabled: !hist.current.canUndo, onClick: () => travel(-1) }) : null,
+          canEdit ? h(kit.IconBtn, { icon: h(Icon, { name: "redo" }), label: "Wiederholen (Umschalt+Befehl+Z)", disabled: !hist.current.canRedo, onClick: () => travel(1) }) : null,
           h("span", { ref: shareTrigger, style: { display: "contents" } }, h(kit.IconBtn, { icon: h(Icon, { name: "share" }), label: "Foliensatz teilen", disabled: revoked, onClick: () => setDialog("share") })),
           h(Btn, { size: "sm", variant: "prominent", disabled: !slides.length, onClick: async () => { await flush(); setShow(true); } }, "Präsentieren"),
           h(Actions, { label: "Aktionen für den Foliensatz", items: [
             { label: "Verlauf", onSelect: () => setDialog("history") },
             { label: "Link kopieren", onSelect: () => { void navigator.clipboard?.writeText(presentationLink(d)).catch(() => {}); } },
+            slides.length ? { label: "Als PowerPoint herunterladen", onSelect: () => { void doExport("pptx"); } } : null,
+            slides.length ? { label: "Als PDF herunterladen", onSelect: () => { void doExport("pdf"); } } : null,
             canEdit ? { label: "In den Papierkorb", tone: "destructive", onSelect: () => setDialog("delete") } : null,
           ] }))),
+      exp ? h("p", { className: "uds-sl-notice text-body-sm", role: "status", "data-export": "" }, exp) : null,
       notice ? h("p", { className: "uds-sl-notice text-body-sm", role: "status" }, h(Author, { pk: notice }), " hat den Foliensatz geändert. Du siehst jetzt die neueste Fassung.", h(Btn, { size: "sm", variant: "ghost", onClick: () => setNotice("") }, "OK")) : null,
       error ? h("p", { role: "alert", className: "uds-error uds-sl-notice" }, error, " ", pending.current ? h(Btn, { size: "sm", onClick: () => { setError(""); void flush(); } }, "Erneut speichern") : h(Btn, { size: "sm", onClick: () => setError("") }, "OK")) : null,
       h(ExternalNotice, { d }),
       d.deleted ? h("div", { className: "uds-sl-notice", role: "status" }, "Dieser Foliensatz liegt im Papierkorb. ",
         me && me !== "read" ? h(Btn, { size: "sm", variant: "prominent", onClick: async () => { try { const r = await store.restore(d); mine.current.add(r.revision); setD(r); } catch (e) { setError(errText(e)); } } }, "Wiederherstellen") : null) : null,
       h("div", { className: "uds-sl-editor" },
-        h("nav", { className: "uds-sl-rail", "aria-label": "Folien" },
-          ...slides.map((s, k) => h("button", { key: s.id, type: "button", className: "uds-sl-thumb", "aria-current": k === at, "aria-label": `Folie ${k + 1}`, onClick: () => setCur(k) },
+        h("nav", { ref: railRef, className: "uds-sl-rail", "aria-label": "Folien", "aria-describedby": canEdit ? "uds-sl-rail-help" : undefined },
+          ...slides.map((s, k) => h("button", { key: s.id, type: "button", className: "uds-sl-thumb", "aria-current": k === at, "aria-pressed": picked.length > 1 ? picked.includes(s.id) : undefined,
+            "data-selected": picked.includes(s.id) ? "" : undefined, "aria-label": `Folie ${k + 1}`, onClick: (e) => clickThumb(e, s, k),
+            "data-drop": drop && drop.k === k ? drop.side : undefined, draggable: canEdit,
+            onDragStart: canEdit ? (e) => { dragIds.current = picked.includes(s.id) ? picked : [s.id]; if (!picked.includes(s.id)) { setSel([s.id]); setCur(k); } e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", `Folie ${k + 1}`); } catch { /* egal */ } } : undefined,
+            onDragOver: canEdit ? (e) => { if (!dragIds.current) return; e.preventDefault(); e.dataTransfer.dropEffect = "move"; const to = dropAt(e, k); const side = to > k ? "after" : "before"; if (!drop || drop.k !== k || drop.side !== side) setDrop({ k, side }); } : undefined,
+            onDragLeave: canEdit ? () => setDrop((x) => (x && x.k === k ? null : x)) : undefined,
+            onDrop: canEdit ? (e) => { if (!dragIds.current) return; e.preventDefault(); dropTo(dropAt(e, k)); } : undefined,
+            onDragEnd: () => { dragIds.current = null; setDrop(null); } },
             h("span", null, k + 1), h(PSlide, { template: d.deck.template, channel: d.channel, slide: s, scale: 140 / SLIDE_W }))),
-          canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null),
+          canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null,
+          canEdit && picked.length > 1 ? h("p", { className: "text-caption text-subtle", role: "status" }, `${picked.length} Folien ausgewählt`) : null,
+          canEdit ? h("p", { id: "uds-sl-rail-help", className: "uds-sr-only" }, "Ziehen zum Umsortieren. Umschalt- oder Befehlstaste für Mehrfachauswahl. Befehl+D dupliziert, Entf löscht, Wahl+Pfeil verschiebt, Befehl+Z macht rückgängig.") : null),
         h("div", { className: "uds-sl-center" },
         canEdit ? h(AiBar, { d, slideNo: slide ? at + 1 : 0, chatChannel, canShare: shareOk }) : null,
         canEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
@@ -619,12 +750,12 @@ export function setupV2(ctx, kit, getSession) {
           slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", readOnly: !canEdit,
             onChange: (e) => { const v = e.target.value; change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.notes = v; return deck; }); } })) : null,
           slide && canEdit ? h("div", { className: "uds-sl-row" },
-            h(Btn, { size: "sm", disabled: at === 0, onClick: () => { move(at, -1); setCur(at - 1); } }, "Nach oben"),
-            h(Btn, { size: "sm", disabled: at === slides.length - 1, onClick: () => { move(at, 1); setCur(at + 1); } }, "Nach unten"),
-            h(Btn, { size: "sm", onClick: () => { change((deck) => { deck.slides.splice(at + 1, 0, { ...structuredClone(slide), id: newSlideId() }); return deck; }); setCur(at + 1); } }, "Duplizieren"),
-            h(Btn, { size: "sm", variant: "destructive", onClick: () => { change((deck) => { deck.slides.splice(at, 1); return deck; }); setCur(Math.max(0, at - 1)); } }, "Folie löschen")) : null,
+            h(Btn, { size: "sm", disabled: slides.findIndex((s) => picked.includes(s.id)) === 0, title: "Wahl+Pfeil nach oben", onClick: () => nudge(-1) }, "Nach oben"),
+            h(Btn, { size: "sm", disabled: slides.findLastIndex((s) => picked.includes(s.id)) === slides.length - 1, title: "Wahl+Pfeil nach unten", onClick: () => nudge(1) }, "Nach unten"),
+            h(Btn, { size: "sm", title: "Befehl+D", onClick: duplicate }, "Duplizieren"),
+            h(Btn, { size: "sm", variant: "destructive", title: "Entf", onClick: remove }, picked.length > 1 ? `${picked.length} Folien löschen` : "Folie löschen")) : null,
           h("p", { className: "text-caption text-subtle" }, `Vorlage: ${d.deck.template} · ${slides.length} Folien · #${d.shortId}`))),
-      dialog === "add" ? h(LayoutPicker, { template: d.deck.template, onClose: () => setDialog(null), onPick: (l) => { change((deck) => { deck.slides.splice(at + 1, 0, slideFromLayout(l)); return deck; }); setCur(slides.length ? at + 1 : 0); setDialog(null); } }) : null,
+      dialog === "add" ? h(LayoutPicker, { template: d.deck.template, onClose: () => setDialog(null), onPick: (l) => { change((deck) => { deck.slides.splice(at + 1, 0, slideFromLayout(l)); return deck; }, undefined, "rail"); setCur(slides.length ? at + 1 : 0); setDialog(null); } }) : null,
       dialog === "share" ? (hostUi()?.MembersDialog && getSession()?.memberAdministration
         ? h(HostShare, { d, trigger: shareTrigger, onClose: () => setDialog(null) })
         : h(ShareDialog, { d, onClose: () => setDialog(null) })) : null,
@@ -749,6 +880,13 @@ export const V2_CSS = `
 .uds-sl-stack{display:flex;flex-direction:column;gap:var(--space-2)}
 .uds-sl-byline,.uds-sl-meta{display:inline-flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);margin:0}
 .uds-sl-avatar{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--affordance-subtle);font-size:11px}
+.uds-sl-v2 .uds-sl-thumb[data-selected] .uds-sl-host{outline:2px solid color-mix(in srgb,var(--affordance-accent-prominent) 55%,transparent)}
+.uds-sl-v2 .uds-sl-thumb[aria-current=true] .uds-sl-host{outline:2px solid var(--affordance-accent-prominent)}
+.uds-sl-v2 .uds-sl-thumb[data-selected]{background:var(--surface-hover,color-mix(in srgb,var(--text-standard) 6%,transparent))}
+.uds-sl-v2 .uds-sl-thumb[data-drop=before]{box-shadow:0 -3px 0 var(--affordance-accent-prominent)}
+.uds-sl-v2 .uds-sl-thumb[data-drop=after]{box-shadow:0 3px 0 var(--affordance-accent-prominent)}
+.uds-sl-v2 .uds-sl-thumb[draggable=true]{-webkit-user-drag:element}
+.uds-sl-v2 .uds-sl-thumb .uds-sl-host{pointer-events:none}
 .uds-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .uds-sl-head{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:2px}
 .uds-sl-name{all:unset;box-sizing:border-box;width:100%;border-radius:var(--radius-control,6px);padding:0 4px;margin-inline-start:-4px;text-overflow:ellipsis}
