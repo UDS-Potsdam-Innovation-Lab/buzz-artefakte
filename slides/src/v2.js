@@ -1093,14 +1093,39 @@ export function setupV2(ctx, kit, getSession) {
   }
 
   // ---------- Übersicht (wie die Docs-Sammlung) ----------
-  function DeckTile({ d, onOpen }) {
-    return h("li", null,
+  function DeckTile({ d, onOpen, menu }) {
+    return h("li", { className: "uds-sl-deck", "data-deck": d.id },
       h("button", { type: "button", className: "uds-tile uds-sl-tile", "aria-label": d.title, onClick: onOpen },
         h("span", { className: "uds-sl-tile-thumb", "aria-hidden": "true" },
           d.preview?.slides?.[0] ? h(PSlide, { template: d.preview.template, channel: d.channel, slide: d.preview.slides[0], scale: 240 / SLIDE_W }) : null),
         h("span", { className: "uds-tile-title line-clamp-2 text-card-title", dir: "auto", title: d.title }, d.title),
         h("span", { className: "uds-sl-meta text-caption text-subtle" },
-          h(Author, { pk: d.editor, avatarOnly: true }), h(Time, { sec: d.updatedAt }), h("span", null, `· ${d.count} Folien`))));
+          h(Author, { pk: d.editor, avatarOnly: true }), h(Time, { sec: d.updatedAt }), h("span", null, `· ${d.count} Folien`))),
+      menu ? h("div", { className: "uds-sl-deckmenu" }, menu) : null);
+  }
+  // „…“ pro Foliensatz in der Übersicht. Lädt den Inhalt erst, wenn eine Aktion ihn braucht.
+  function RenameDialog({ d, onClose, onDone }) {
+    const [title, setTitle] = React.useState(d.title);
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState("");
+    const save = async () => {
+      const t = title.trim();
+      if (!t || t === d.title) return onClose();
+      setBusy(true); setError("");
+      try {
+        const cur = await store.get(d.channel, d.id);
+        if (!cur || cur.deleted) throw new Error("Der Foliensatz liegt inzwischen im Papierkorb.");
+        await store.save(cur, cur.deck, undefined, t);
+        onDone();
+      } catch (e) { setError(errText(e)); setBusy(false); }
+    };
+    return h(Modal, { title: "Foliensatz umbenennen", onClose, preventClose: busy,
+      actions: h(React.Fragment, null,
+        h(Btn, { variant: "ghost", disabled: busy, onClick: onClose }, "Abbrechen"),
+        h(Btn, { variant: "prominent", loading: busy, disabled: !title.trim(), onClick: save }, "Umbenennen")) },
+      h("form", { onSubmit: (e) => { e.preventDefault(); void save(); } },
+        h(FieldBox, { label: "Titel" }, h(TextInput, { value: title, onValueChange: setTitle, maxLength: 200, autoFocus: true, "aria-label": "Titel" }))),
+      error ? h("p", { role: "alert", className: "uds-error" }, error) : null);
   }
   function Overview({ onOpen, legacy, icon }) {
     const [list, setList] = React.useState(null);
@@ -1133,6 +1158,50 @@ export function setupV2(ctx, kit, getSession) {
         onOpen(d);
       } catch (e) { setError(errText(e)); } finally { setBusy(false); }
     };
+    const [dialog, setDialog] = React.useState(null);
+    const [status, setStatus] = React.useState("");
+    const [showing, setShowing] = React.useState(null);
+    const flash = (text) => { setStatus(text); setTimeout(() => setStatus((v) => (v === text ? "" : v)), 6000); };
+    const full = async (d) => {
+      const cur = await store.get(d.channel, d.id);
+      if (!cur) throw new Error("Foliensatz nicht gefunden.");
+      return cur;
+    };
+    const run = (fn) => async () => { setError(""); try { await fn(); } catch (e) { setStatus(""); setError(errText(e)); } };
+    const duplicateDeck = (d) => run(async () => {
+      setStatus(`„${d.title}“ wird dupliziert …`);
+      const cur = await full(d);
+      await store.create({ title: `Kopie von ${cur.title}`.slice(0, 200), deck: cur.deck });
+      flash(`Kopie von „${d.title}“ angelegt.`);
+      await load();
+    });
+    const exportDeck = (d, kind) => run(async () => {
+      const cur = await full(d);
+      setStatus(`Export wird vorbereitet … (0 von ${cur.deck.slides.length})`);
+      const m = await import("./export-v2.js");
+      const blob = kind === "pdf"
+        ? await m.deckToPdf(cur.title, cur.deck, (k, all) => setStatus(`Exportiere Folie ${k} von ${all} …`))
+        : await m.deckToPptxV2(cur.title, cur.deck, (k, all) => setStatus(`Exportiere Folie ${k} von ${all} …`));
+      m.download(blob, m.safeName(cur.title) + (kind === "pdf" ? ".pdf" : ".pptx"));
+      flash(kind === "pdf" ? "PDF gespeichert." : "PowerPoint gespeichert.");
+    });
+    const restoreDeck = (d) => run(async () => { await store.restore(d); flash(`„${d.title}“ wiederhergestellt.`); await load(); });
+    const deckMenu = (d) => h(Actions, { label: `Aktionen für ${d.title}`, items: trash ? [
+      { label: "Wiederherstellen", onSelect: restoreDeck(d) },
+    ] : [
+      { label: "Öffnen", onSelect: () => onOpen(d) },
+      d.count ? { label: "Präsentieren", onSelect: run(async () => { const cur = await full(d); if (cur.deck.slides.length) setShowing(cur); }) } : null,
+      { kind: "separator" },
+      { label: "Umbenennen", onSelect: () => setDialog({ kind: "rename", d }) },
+      { label: "Duplizieren", onSelect: duplicateDeck(d) },
+      { label: "Teilen", onSelect: () => setDialog({ kind: "share", d }) },
+      { label: "Link kopieren", onSelect: () => { void navigator.clipboard?.writeText(presentationLink(d)).then(() => flash("Link kopiert."), () => {}); } },
+      d.count ? { kind: "separator" } : null,
+      d.count ? { label: "Als PowerPoint herunterladen", onSelect: exportDeck(d, "pptx") } : null,
+      d.count ? { label: "Als PDF herunterladen", onSelect: exportDeck(d, "pdf") } : null,
+      { kind: "separator" },
+      { label: "In den Papierkorb", tone: "destructive", onSelect: () => setDialog({ kind: "delete", d }) },
+    ] });
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const visible = (list ?? []).filter((d) => words.every((w) => d.title.toLowerCase().includes(w)));
     const filter = h(Actions, { label: "Foliensätze filtern", icon: "filter", items: [
@@ -1146,17 +1215,24 @@ export function setupV2(ctx, kit, getSession) {
       h(kit.Body, null,
         h(kit.Search, { value: query, onValueChange: setQuery, label: trash ? "Papierkorb durchsuchen" : "Foliensätze durchsuchen", placeholder: trash ? "Im Papierkorb suchen" : "Suchen", trailing: filter }),
         error ? h("div", { className: "uds-sl-row" }, h("p", { role: "alert", className: "uds-error" }, error), h(Btn, { size: "sm", variant: "subtle", onClick: load }, "Erneut versuchen")) : null,
+        status ? h("p", { role: "status", className: "text-body-sm text-subtle", "data-overview-status": "" }, status) : null,
         list && trash && !list.length ? h(kit.EmptyState, { title: "Papierkorb ist leer" }) :
           h("ul", { className: "uds-grid uds-sl-collection", "aria-label": trash ? "Papierkorb" : "Foliensätze", "aria-busy": loading || undefined },
             !trash && !query ? h("li", null, h("button", { type: "button", className: "uds-tile uds-new uds-sl-new", "aria-label": "Neuer Foliensatz", title: "Neuer Foliensatz", onClick: () => setCreating(true) }, h(kit.Svg, { name: "plus", size: 20 }))) : null,
-            ...visible.map((d) => h(DeckTile, { key: d.id, d,
+            ...visible.map((d) => h(DeckTile, { key: d.id, d, menu: deckMenu(d),
               onOpen: trash ? async () => { try { await store.restore(d); void load(); } catch (e) { setError(errText(e)); } } : () => onOpen(d) }))),
         list && !trash && !list.length && !error ? h("p", { className: "text-body-sm text-subtle" }, "Neue Foliensätze sind privat. Über „Teilen“ holst du andere dazu – zum Ansehen, Bearbeiten oder Mitteilen.") : null,
         trash && visible.length ? h("p", { className: "text-body-sm text-subtle" }, "Klick auf einen Foliensatz stellt ihn wieder her.") : null,
         list && query && !visible.length ? h("p", { role: "status", className: "text-body-sm text-subtle" }, trash ? "Keine passenden Foliensätze im Papierkorb." : "Keine passenden Foliensätze.") : null),
       creating ? h(Modal, { title: "Neuer Foliensatz", description: "Wähle eine Vorlage. Neue Foliensätze sind privat, bis du sie teilst.", onClose: () => setCreating(false), preventClose: busy },
         h(TemplatePicker, { busy, onPick: create }),
-        busy ? h("p", { role: "status", className: "text-body-sm text-subtle" }, "Legt an …") : null) : null);
+        busy ? h("p", { role: "status", className: "text-body-sm text-subtle" }, "Legt an …") : null) : null,
+      dialog?.kind === "rename" ? h(RenameDialog, { d: dialog.d, onClose: () => setDialog(null), onDone: () => { setDialog(null); void load(); } }) : null,
+      dialog?.kind === "share" ? (hostUi()?.MembersDialog && getSession()?.memberAdministration
+        ? h(HostShare, { d: dialog.d, trigger: { current: document.querySelector(`[data-deck="${dialog.d.id}"] .uds-sl-deckmenu button`) }, onClose: () => setDialog(null) })
+        : h(ShareDialog, { d: dialog.d, onClose: () => setDialog(null) })) : null,
+      dialog?.kind === "delete" ? h(TrashDialog, { onClose: () => setDialog(null), onConfirm: async () => { await store.trash(dialog.d); setDialog(null); await load(); } }) : null,
+      showing ? h(Show, { d: showing, onClose: () => setShowing(null) }) : null);
   }
 
   // ---------- Karte im Chat ----------
@@ -1253,6 +1329,10 @@ export const V2_CSS = `
 .uds-sl-notice{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin:var(--space-2) var(--space-4) 0;padding:var(--space-2) var(--space-3);border:1px solid var(--border-standard);border-radius:var(--radius-row,8px);background:var(--surface-inset-subtle,transparent)}
 .uds-sl-collection{grid-template-columns:repeat(auto-fill,minmax(min(100%,13rem),1fr))}
 .uds-sl-tile-thumb{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:16/9;overflow:hidden;border-radius:var(--radius-row,8px);background:var(--affordance-subtle);margin-block-end:var(--space-1)}
+.uds-sl-deck{position:relative}
+.uds-sl-deckmenu{position:absolute;inset-block-start:var(--space-2,8px);inset-inline-end:var(--space-2,8px);border-radius:var(--radius-row,8px);background:var(--surface,var(--background));box-shadow:0 1px 3px rgba(0,0,0,.18);opacity:0;transition:opacity .12s}
+.uds-sl-deck:is(:hover,:focus-within) .uds-sl-deckmenu,.uds-sl-deckmenu:has([aria-expanded=true],[data-state=open]){opacity:1}
+@media (hover:none){.uds-sl-deckmenu{opacity:1}}
 .uds-sl-tile-thumb .uds-sl-host{pointer-events:none;transform-origin:center;border-radius:4px}
 .uds-sl-tile:is(:hover,:focus-visible) .uds-sl-tile-thumb{background:var(--affordance-subtle-hover)}
 .uds-sl-new{aspect-ratio:16/9;display:grid;place-content:center;width:100%;border-radius:var(--radius-row,8px);background:var(--affordance-subtle)}

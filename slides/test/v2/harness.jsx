@@ -25,7 +25,7 @@ function FakeMenu({ icon, label, items, ...rest }) {
   return (<span ref={ref} style={{ position: "relative", display: "inline-flex" }}>
     <button type="button" aria-label={rest["aria-label"] ?? label} aria-haspopup="menu" aria-expanded={open} className="fake-menu-trigger" onClick={() => setOpen((o) => !o)}>{icon ?? label}</button>
     {open ? <div role="menu" className="fake-menu">{items.map((i, k) => i.kind === "separator" ? <hr key={k} /> :
-      <button key={k} type="button" role="menuitem" data-tone={i.tone} disabled={i.disabled} onClick={() => { setOpen(false); i.onSelect?.(); }}>{i.label}</button>)}</div> : null}
+      <button key={k} type="button" role="menuitem" data-tone={i.tone} disabled={i.disabled} aria-checked={i.kind === "checkbox" ? !!i.checked : undefined} onClick={() => { setOpen(false); if (i.kind === "checkbox") i.onCheckedChange?.(!i.checked); else i.onSelect?.(); }}>{i.label}</button>)}</div> : null}
   </span>);
 }
 if (params.has("menu")) document.head.append(Object.assign(document.createElement("style"), { textContent: `
