@@ -18,7 +18,11 @@ const admit = (job) => { if (hostWaiting >= 16) return Promise.reject(new Error(
 const host = window.hostBytes ? { requestBytes: ({ url, maxBytes }) => admit(async () => { const r = await window.hostBytes(url); const body = Uint8Array.from(atob(r.b64), (c) => c.charCodeAt(0)); if (body.length > maxBytes) throw new Error("zu groß"); return { status: r.status, headers: {}, body }; }) } : undefined;
 const ctx = { react: React, host, reflect: { get: () => undefined }, relay: { snapshot: () => ({ session: relay.session(viewer) }) } };
 const kit = buzzKit(ctx);
-const v2 = setupV2(ctx, kit, () => relay.session(viewer));
+// Wie session.attachments in Buzz (Ablage): hier als blob:-Adresse, damit das Bild ohne Medienserver erscheint.
+const attachments = { upload: async (file, channel) => { if (!channel) throw new Error("denied"); return { url: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size, sha256: "" }; } };
+window.uploads = [];
+const withUploads = (s) => Object.assign(Object.create(s), { attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
+const v2 = setupV2(ctx, kit, () => withUploads(relay.session(viewer)));
 window.v2store = v2.store; window.storeFor = (who) => createDeckStore(() => relay.session(who === "bob" ? BOB : ME)); window.setViewer = (v) => { viewer = v === "bob" ? BOB : ME; };
 // Echtes Plugin-CSS (wie in Buzz), kein eigenes Test-CSS: das Host-CSS der Buzz-App lädt index.html (host.css, siehe test/v2/host-css.mjs).
 ensureStyle("uds-slides-css", SLIDES_CSS);

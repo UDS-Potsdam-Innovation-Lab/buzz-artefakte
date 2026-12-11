@@ -4,7 +4,9 @@
 import { createStore, LAYOUTS, THEMES, cleanSlide, cleanDeck, findDeck, newSlideId, starterDeck } from "./store.js";
 import { slideHtml, slideCss, deckHtml, themeOf, W, H } from "./render.js";
 import { buzzKit, ensureStyle } from "../../shared/buzz-kit.js";
-import { setupV2, routeOfV2, V2_CSS, PRESENTATION_TARGET, PRESENTATION_LINK, PRESENTATION_LINK_MD } from "./v2.js";
+import { setupV2, routeOfV2, V2_CSS, PRESENTATION_TARGET, PRESENTATION_LINK, PRESENTATION_LINK_MD, TEMPLATE_BASE, presentationLink, presentationTarget } from "./v2.js";
+import { agentToolsV2 } from "./agent-v2.js";
+import { listTemplates, loadTemplate } from "./presenton/assets";
 
 export const inject = ["react", "pages", "panels", "agents", "relay", "conversation", "host"];
 
@@ -33,7 +35,11 @@ const CSS = `
 .uds-sl-thumb[aria-current=true] .uds-sl-host{outline:2px solid var(--affordance-accent-prominent)}
 .uds-sl-thumb:focus-visible{outline:2px solid var(--text-standard)}
 .uds-sl-thumb[data-drop]{box-shadow:0 -3px 0 var(--affordance-accent-prominent)}
-.uds-sl-stage{min-width:0;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:var(--space-4);background:var(--affordance-subtle)}
+.uds-sl-center{min-width:0;min-height:0;display:flex;flex-direction:column}
+.uds-sl-insert{display:flex;gap:var(--space-1);flex-wrap:wrap;align-items:center;padding:var(--space-2) var(--space-4);border-block-end:1px solid var(--border-standard);background:var(--surface-default, transparent)}
+.uds-sl-insert-btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.uds-sl-insert-hint{margin-inline-start:auto}
+.uds-sl-stage{flex:1;min-width:0;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:var(--space-4);background:var(--affordance-subtle)}
 .uds-sl-stage .uds-sl-host{box-shadow:var(--shadow-md, 0 4px 20px rgba(0,0,0,.15));border-radius:8px}
 .uds-sl-side{overflow:auto;padding:var(--space-4);display:flex;flex-direction:column;gap:var(--space-4);border-inline-start:1px solid var(--border-standard)}
 .uds-sl-side textarea,.uds-sl-side input[type=url]{width:100%;box-sizing:border-box;font:inherit;font-size:var(--text-body-sm);color:var(--text-standard);background:var(--surface-input, transparent);border:1px solid var(--border-standard);border-radius:var(--radius-control, 8px);padding:8px 10px;resize:vertical}
@@ -76,7 +82,7 @@ export function apply(ctx) {
     const post = (channel, text, root) => client.publish({ kind: 9, created_at: Math.floor(Date.now() / 1000), content: text,
       tags: [["h", channel], ...(root ? [["e", root, "", "reply"]] : [])] });
     return {
-      viewer: client.pubkey, channels: owner?.channels, profiles: owner?.profiles,
+      viewer: client.pubkey, relayAuthor: client.relayAuthor ?? owner?.relayAuthor, channels: owner?.channels, profiles: owner?.profiles,
       snapshotRead: (filters) => client.query(filters),
       configArtifactWriter: { sign: async (t) => t, publish: (t) => client.publish(t) },
       messages: { send: (c, text) => post(c, text), reply: (c, root, text) => post(c, text, root) },
@@ -551,12 +557,7 @@ export function apply(ctx) {
     throw new Error(`Foliensatz ${ref} nicht gefunden oder kein Zugriff.`);
   }
   const summary = (d) => ({ id: d.id, short_id: "#" + d.shortId, title: d.title, channel: d.channel, slides: d.deck?.slides.length ?? d.count, link: deckLink(d) });
-  async function postCard(s, d, text, root) {
-    if (!s?.messages) return "Nachrichten senden ist auf dieser Verbindung nicht möglich.";
-    const body = `${text ? text.trim() + "\n\n" : ""}[🖼 ${d.title.replace(/[\\[\]]/g, "\\$&")} (${d.deck.slides.length} Folien)](${deckLink(d)})`;
-    await (root ? s.messages.reply(d.channel, root, body, [], [], undefined, [], undefined, undefined) : s.messages.send(d.channel, body, [], [], undefined, [], undefined, undefined));
-    return true;
-  }
+
   const slideSchema = {
     type: "object",
     properties: {
@@ -573,13 +574,13 @@ export function apply(ctx) {
   };
   ctx.agents.addInstructions({
     id: "usage",
-    text: "Folien (uds.slides): Foliensätze gehören zu einem Kanal; alle Mitglieder sehen und bearbeiten sie. Werkzeuge slides_*: auflisten, lesen, anlegen (postet eine Karte in den Chat), ändern (ganze Folienliste oder einzelne Operationen), löschen, neben dem Chat öffnen. " +
-      "Layouts: title (title, subtitle), section (Kapiteltrenner, dunkel), bullets (title, body), two (title, left, right), image (title, body, image, caption), quote (quote, author), stat (stat, label, body), html (freies HTML 1280×720). " +
-      "Gute Folien: höchstens 5 Punkte à eine Zeile, eine Aussage pro Folie, Details in notes. Designs: uds (Standard), dunkel, hell. Export als PowerPoint und Präsentieren machen die Menschen in der Oberfläche.",
+    text: "Folien (uds.slides): Foliensätze mit Presenton-Vorlagen, jeder privat mit eigenem Speicher; Zugriff hat, wer ihn angelegt hat oder mit wem er geteilt wurde (Teilen macht die Besitzer:in in der Oberfläche). " +
+      "Werkzeuge: slides_help (Anleitung, zuerst lesen), slides_templates (Vorlagen und Layouts mit Feldern), slides_create (legt an und postet eine Karte), slides_get, slides_update (ops pro Folie), slides_delete, slides_open. " +
+      "Gute Folien: eine Aussage pro Folie, Textgrenzen der Layouts einhalten, Details in notes. Präsentieren und Export machen die Menschen in der Oberfläche. Ältere Kanal-Foliensätze: slides_legacy_*.",
   });
   ctx.agents.addTool({
-    name: "slides_list",
-    description: "Foliensätze auflisten. Ohne channel: alle Kanäle, in denen du Mitglied bist; channel \"here\" = diese Unterhaltung.",
+    name: "slides_legacy_list",
+    description: "Ältere Kanal-Foliensätze (vor den Presenton-Vorlagen) auflisten. Ohne channel: alle Kanäle, in denen du Mitglied bist; channel \"here\" = diese Unterhaltung.",
     inputSchema: { type: "object", properties: { channel: { type: "string" } }, additionalProperties: false },
     async call(client, context, args) {
       const arg = typeof args?.channel === "string" ? args.channel.trim() : "";
@@ -591,7 +592,7 @@ export function apply(ctx) {
     },
   });
   ctx.agents.addTool({
-    name: "slides_get",
+    name: "slides_legacy_get",
     description: "Foliensatz lesen: Titel, Design und alle Folien (mit Index). id: volle ID oder Kurz-ID (#a1b2c3).",
     inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" } }, required: ["id"], additionalProperties: false },
     async call(client, context, args) {
@@ -600,25 +601,7 @@ export function apply(ctx) {
     },
   });
   ctx.agents.addTool({
-    name: "slides_create",
-    description: "Foliensatz im Kanal anlegen (Standard: diese Unterhaltung). post (Standard true) postet eine Karte zum Öffnen in den Chat bzw. Thread; text ist optionaler Begleittext.",
-    inputSchema: { type: "object", properties: {
-      title: { type: "string" }, channel: { type: "string" }, theme: { type: "string", enum: Object.keys(THEMES) },
-      slides: { type: "array", items: slideSchema, description: "Folien in Reihenfolge" }, post: { type: "boolean" }, text: { type: "string" },
-    }, required: ["title", "slides"], additionalProperties: false },
-    async call(client, context, args) {
-      const title = String(args?.title ?? "").trim();
-      if (!title) throw new Error("title fehlt");
-      if (!Array.isArray(args.slides) || !args.slides.length) throw new Error("slides: mindestens eine Folie angeben");
-      const channel = chan(args, context);
-      const d = await agentStore(client).create(channel, title, { theme: args.theme ?? "uds", slides: args.slides }, client?.signal);
-      let posted = null;
-      if (args.post !== false) posted = await postCard(agentSession(client), d, args.text, channel === context?.channel ? context?.root : undefined).catch((e) => "Karte nicht gepostet: " + errText(e));
-      return reply({ ...summary(d), posted });
-    },
-  });
-  ctx.agents.addTool({
-    name: "slides_update",
+    name: "slides_legacy_update",
     description: "Foliensatz ändern. Entweder slides (ersetzt alle Folien) oder ops nacheinander: {op:\"set\",index,slide} ändert Felder einer Folie (nur angegebene), {op:\"insert\",index,slide} fügt vor index ein (index = Anzahl: ans Ende), {op:\"delete\",index}, {op:\"move\",from,to}. Dazu optional title und theme. Gleichzeitige Änderungen anderer an anderen Folien bleiben erhalten.",
     inputSchema: { type: "object", properties: {
       id: { type: "string" }, channel: { type: "string" }, title: { type: "string" }, theme: { type: "string", enum: Object.keys(THEMES) },
@@ -641,7 +624,7 @@ export function apply(ctx) {
     },
   });
   ctx.agents.addTool({
-    name: "slides_delete",
+    name: "slides_legacy_delete",
     description: "Foliensatz löschen (NIP-AR-Löschung). id: volle ID oder Kurz-ID.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" } }, required: ["id"], additionalProperties: false },
     async call(client, context, args) {
@@ -650,16 +633,22 @@ export function apply(ctx) {
       return reply({ deleted: true, id: d.id, title: d.title });
     },
   });
-  ctx.agents.addTool({
-    name: "slides_open",
-    description: "Öffne die Folien eines Kanals (optional einen Foliensatz) neben dieser Unterhaltung, wenn der Besitzer sie gerade ansieht.",
-    inputSchema: { type: "object", properties: { channel: { type: "string" }, id: { type: "string" } }, additionalProperties: false },
-    async call(client, context, args) {
-      if (!context?.channel) throw new Error("Keine Unterhaltung, neben der die Folien aufgehen können");
-      const d = typeof args?.id === "string" && args.id.trim() ? await resolve(client, context, args) : null;
-      const channel = d?.channel ?? chan(args, context);
-      const opened = ctx.panels.requestOpen({ target: targetOf(channel, d?.id), channelId: context.channel, ...(context.root ? { rootId: context.root } : {}) });
-      return opened ? "Neben der Unterhaltung geöffnet." : "Nicht geöffnet: Der Besitzer sieht diese Unterhaltung gerade nicht in der Desktop-App.";
+  // ---------- Agent-Werkzeuge für Foliensätze v2 ----------
+  for (const t of agentToolsV2({
+    ownerSession: session,
+    agentSession,
+    listTemplates,
+    loadTemplate,
+    assetExists: ctx.host?.requestBytes ? async (path) => {
+      const r = await ctx.host.requestBytes({ url: `${TEMPLATE_BASE}/_shared/${path.replace(/^\/?static\//, "")}`, maxBytes: 256 * 1024, timeoutMs: 15000 });
+      return r.status === 200;
+    } : undefined,
+    postCard: async (client, context, d, text) => {
+      const s = agentSession(client);
+      if (!s?.messages) throw new Error("Nachrichten senden ist auf dieser Verbindung nicht möglich.");
+      const body = `${text ? String(text).trim() + "\n\n" : ""}[🖼 ${d.title.replace(/[\\[\]]/g, "\\$&")} (${d.deck.slides.length} Folien)](${presentationLink(d)})`;
+      await (context.root ? s.messages.reply(context.channel, context.root, body, [], [], undefined, [], undefined, undefined) : s.messages.send(context.channel, body, [], [], undefined, [], undefined, undefined));
     },
-  });
+    openPanel: (context, d) => ctx.panels.requestOpen({ target: presentationTarget(d), channelId: context.channel, ...(context.root ? { rootId: context.root } : {}) }),
+  })) ctx.agents.addTool(t);
 }

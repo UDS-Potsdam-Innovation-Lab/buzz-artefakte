@@ -7,6 +7,7 @@
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
 import { mountSlide, bridge, SLIDE_W, SLIDE_H } from "./presenton/editor";
 import { listTemplates, loadTemplate } from "./presenton/assets";
+import { insertElement, makeElement, themeOf } from "./insert.js";
 
 export const TEMPLATE_BASE = "https://raw.githubusercontent.com/janrenz/buzz-folien-vorlagen/main";
 const PLUGIN = "uds.slides";
@@ -29,6 +30,11 @@ const ICONS = {
   dots: ["M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"],
   filter: ["M4 4h16v2.172a2 2 0 0 1 -.586 1.414l-4.414 4.414v7l-6 2v-8.5l-4.48 -4.928a2 2 0 0 1 -.52 -1.345v-2.227z"],
   play: ["M7 4v16l13 -8z"],
+  text: ["M6 4l12 0", "M12 4l0 16"],
+  image: ["M15 8h.01", "M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z", "M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5", "M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"],
+  rect: ["M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14z"],
+  ellipse: ["M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"],
+  arrow: ["M5 12l14 0", "M13 18l6 -6", "M13 6l6 6"],
 };
 
 export function setupV2(ctx, kit, getSession) {
@@ -330,6 +336,47 @@ export function setupV2(ctx, kit, getSession) {
         k === 0 || r.deleted || !canEdit ? h("span", { className: "text-body-sm text-subtle" }, k === 0 ? "aktuell" : "") : h(Btn, { size: "sm", onClick: () => back(r) }, "Wiederherstellen")))));
   }
 
+  // ---------- Einfügen-Leiste über der Folie ----------
+  // Presentons Editor bearbeitet nur Vorhandenes; neue Elemente hängen wir als eigene Komponente an (insert.js).
+  // Bilder gehen in die Ablage (session.attachments, wie Chat-Anhänge), in der Folie steht nur die Adresse.
+  const INSERT = [["text", "Text"], ["image", "Bild"], ["rect", "Rechteck"], ["ellipse", "Kreis"], ["arrow", "Pfeil"]];
+  function imageSize(file) {
+    return new Promise((ok) => {
+      const url = URL.createObjectURL(file); const img = new Image();
+      img.onload = () => { ok({ width: img.naturalWidth, height: img.naturalHeight }); URL.revokeObjectURL(url); };
+      img.onerror = () => { ok({ width: 0, height: 0 }); URL.revokeObjectURL(url); };
+      img.src = url;
+    });
+  }
+  function InsertBar({ template, channel, onInsert }) {
+    const [tpl, setTpl] = React.useState(null);
+    const [busy, setBusy] = React.useState(false);
+    const [err, setErr] = React.useState("");
+    const file = React.useRef(null);
+    React.useEffect(() => { let on = true; loadTemplate(template).then((t) => on && setTpl(t)).catch(() => on && setTpl({})); return () => { on = false; }; }, [template]);
+    const theme = themeOf(tpl);
+    const canUpload = !!getSession()?.attachments?.upload;
+    const pick = async (f) => {
+      if (!f) return;
+      if (!/^image\/(png|jpe?g|gif|webp|svg\+xml)$/.test(f.type)) { setErr("Bitte ein Bild (PNG, JPG, GIF, WebP oder SVG) wählen."); return; }
+      setBusy(true); setErr("");
+      try {
+        const up = getSession()?.attachments;
+        if (!up?.upload) throw new Error("Hochladen ist in dieser Verbindung nicht möglich.");
+        const [res, dim] = await Promise.all([up.upload(f, channel, new AbortController().signal), imageSize(f)]);
+        onInsert(makeElement("image", theme, { url: res.url, ...dim }));
+      } catch (e) { setErr("Bild konnte nicht hochgeladen werden. " + errText(e)); }
+      finally { setBusy(false); if (file.current) file.current.value = ""; }
+    };
+    return h("div", { className: "uds-sl-insert", role: "toolbar", "aria-label": "Einfügen" },
+      ...INSERT.map(([kind, label]) => h(Btn, { key: kind, size: "sm", variant: "subtle", title: label + " einfügen",
+        disabled: busy || (kind === "image" && !canUpload),
+        onClick: () => { if (kind === "image") file.current?.click(); else onInsert(makeElement(kind, theme)); } },
+        h("span", { className: "uds-sl-insert-btn" }, h(Icon, { name: kind }), kind === "image" && busy ? "Lädt hoch …" : label))),
+      h("input", { ref: file, type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/svg+xml", hidden: true, onChange: (e) => void pick(e.target.files?.[0]) }),
+      err ? h("span", { role: "alert", className: "uds-error text-body-sm" }, err) : h("span", { className: "text-caption text-subtle uds-sl-insert-hint" }, "Element anklicken zum Bearbeiten · Entf löscht"));
+  }
+
   // ---------- Editor ----------
   // compact: neben dem Chat (ohne Zurück); onTitle meldet den Titel für den Tab.
   function Editor({ channel, id, onBack, compact = false, onTitle }) {
@@ -444,10 +491,13 @@ export function setupV2(ctx, kit, getSession) {
           ...slides.map((s, k) => h("button", { key: s.id, type: "button", className: "uds-sl-thumb", "aria-current": k === at, "aria-label": `Folie ${k + 1}`, onClick: () => setCur(k) },
             h("span", null, k + 1), h(PSlide, { template: d.deck.template, slide: s, scale: 140 / SLIDE_W }))),
           canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null),
+        h("div", { className: "uds-sl-center" },
+        canEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
+          onInsert: (el) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = insertElement(s.ui, el); return deck; }) }) : null,
         h("div", { ref: stageRef, className: "uds-sl-stage" },
           slide && scale ? h(PSlide, { key: slide.id, template: d.deck.template, slide, scale, edit: canEdit,
             onChange: (ui2) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = ui2; return deck; }) })
-            : !slides.length ? h(kit.EmptyState, { title: "Noch keine Folien", description: canEdit ? "Füge links eine Folie hinzu." : "" }) : null),
+            : !slides.length ? h(kit.EmptyState, { title: "Noch keine Folien", description: canEdit ? "Füge links eine Folie hinzu." : "" }) : null)),
         h("aside", { className: "uds-sl-side", "aria-label": "Folie" },
           slide ? h(FieldBox, { label: "Sprechernotizen" }, h("textarea", { rows: 6, value: slide.notes ?? "", readOnly: !canEdit,
             onChange: (e) => { const v = e.target.value; change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.notes = v; return deck; }); } })) : null,

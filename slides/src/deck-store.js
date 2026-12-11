@@ -185,24 +185,34 @@ export function createDeckStore(getSession) {
     const d = newestPerDeck(await read([{ kinds: [KIND], "#h": [channel], "#d": [id], "#type": [TYPE], artifact: "current", limit: 2 }], signal))[0];
     return d ? { ...d, deck: await decodeDeck(d.event.content) } : null;
   }
-  /** Bei Wiederholung mit derselben id wird kein zweiter Speicher angelegt (wie Docs). */
-  async function create({ id = crypto.randomUUID(), title, deck, agent, via } = {}, signal) {
-    const s = session();
+  /**
+   * Bei Wiederholung mit derselben id wird kein zweiter Speicher angelegt (wie Docs).
+   * coordinator: Session der App-Besitzer:in, wenn ein Agent anlegt (wie Docs: die Besitzer-App legt den privaten
+   * Speicher an und nimmt den Agenten auf; den Inhalt signiert der Agent über die eigene Session).
+   */
+  async function create({ id = crypto.randomUUID(), title, deck, agent, via, coordinator } = {}, signal) {
+    const own = session();
+    const s = coordinator ?? own;
     if (!UUID.test(id)) throw new Error("Ungültige Foliensatz-ID.");
-    if (!s.channelCreation?.create) throw new Error("Diese Community kann keine privaten Foliensätze anlegen (Kanal-Labels fehlen).");
-    const found = await read([{ kinds: [39000], authors: [s.relayAuthor], "#P": [s.viewer], "#t": [deckLabel(id)], limit: 2, consistency: "strong" }], signal);
+    if (!s?.channelCreation?.create) throw new Error("Diese Community kann keine privaten Foliensätze anlegen (Kanal-Labels fehlen).");
+    const found = await s.snapshotRead([{ kinds: [39000], authors: [s.relayAuthor], "#P": [s.viewer], "#t": [deckLabel(id)], limit: 2, consistency: "strong" }], { signal: sig(signal) });
     if (found.length > 1) throw new Error("Mehrere Speicher für diesen Foliensatz gefunden.");
     let channel = found[0] ? tag(found[0], "d") : undefined;
-    if (channel) {
-      const existing = await get(channel, id, signal);
-      if (existing) return existing;
-    } else {
+    if (!channel) {
       channel = await s.channelCreation.create({ name: `Folien ${id.slice(0, 8)}`, visibility: "private", system: true, labels: [LABEL, deckLabel(id)] });
       if (!UUID.test(channel ?? "")) throw new Error("Speicher für den Foliensatz konnte nicht angelegt werden.");
     }
-    if (agent && PUBKEY.test(agent) && agent !== s.viewer) await s.memberAdditions?.add(channel, agent);
+    // Erst aufnehmen, dann lesen: Bei einer Wiederholung nach Abbruch fehlt der Agent sonst noch im Speicher.
+    if (agent && PUBKEY.test(agent) && agent !== s.viewer) {
+      if (!s.memberAdditions?.add) throw new Error("Der Agent kann nicht in den Foliensatz aufgenommen werden.");
+      await s.memberAdditions.add(channel, agent);
+    }
+    if (found[0]) {
+      const existing = await get(channel, id, signal);
+      if (existing) return existing;
+    }
     const clean = cleanDeck(deck);
-    const d = { id, channel, creator: s.viewer, via };
+    const d = { id, channel, creator: s.viewer, via: via ?? (own.viewer !== s.viewer ? own.viewer : undefined) };
     const event = await sign(envelope(d, title, clean, "create"), await encodeDeck(clean), signal);
     return { ...deckOf(event), deck: clean };
   }
