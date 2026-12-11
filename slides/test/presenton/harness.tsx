@@ -3,7 +3,7 @@ import { mountSlide, bridge } from "../../src/presenton/editor";
 const params = new URLSearchParams(location.search);
 const tpl = params.get("t") ?? "general";
 const edit = params.get("edit") === "1";
-bridge.assetBase = params.get("base") ?? `${location.origin}/templates`;
+bridge.assetBase = params.get("base") ?? "https://raw.githubusercontent.com/janrenz/buzz-folien-vorlagen/main";
 bridge.template = tpl;
 (async () => {
   const t = await (await fetch(`${bridge.assetBase}/${tpl}/template.json`)).json();
