@@ -1,0 +1,10 @@
+# gitleaks for the mobile-plugins branch: the default rules, plus one known
+# false positive: the public Firebase API key that @excalidraw/excalidraw
+# ships, inside the whiteboard bundle.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Firebase-Key aus @excalidraw/excalidraw (öffentlich, bekannter Fehlalarm)"
+targetRules = ["gcp-api-key", "generic-api-key"]
+paths = ['''(^|/)uds\.whiteboard\.js$''']

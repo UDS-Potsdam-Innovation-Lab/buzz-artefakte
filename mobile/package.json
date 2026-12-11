@@ -1,0 +1,7 @@
+{
+  "name": "buzz-artefakte-mobile-publish",
+  "private": true,
+  "type": "module",
+  "scripts": { "publish-plugins": "node publish.mjs" },
+  "devDependencies": { "esbuild": "^0.25.0" }
+}
