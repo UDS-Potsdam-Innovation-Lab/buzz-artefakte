@@ -32,8 +32,31 @@ export type SlideProps = {
   slideId: string;
   index: number;
   fonts?: unknown;
+  /** Vorlage der Folie. Ihre /static/-Pfade werden pro Folie aufgelöst, nicht über das globale bridge.template:
+   *  Mehrere Folien verschiedener Vorlagen (Vorlagen-Kacheln, Sammlung) rendern gleichzeitig, React rendert asynchron,
+   *  und sonst gewinnt die zuletzt gesetzte Vorlage – Bilder kommen aus der falschen Vorlage oder fehlen. */
+  template?: string;
   onChange?: (layout: unknown) => void;
 };
+
+// /static/x und static/x (ohne icons/, images/: die liegen in _shared) → absolute Adresse der Vorlage.
+const OWN_STATIC = /^\/?static\/(?!icons\/|images\/)(.+)$/;
+function mapStrings(v: unknown, f: (s: string) => string): unknown {
+  if (typeof v === "string") return f(v);
+  if (Array.isArray(v)) return v.map((x) => mapStrings(x, f));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, mapStrings(x, f)]));
+  return v;
+}
+export function resolveTemplatePaths(layout: unknown, template?: string): unknown {
+  if (!template || !bridge.assetBase) return layout;
+  const base = `${bridge.assetBase}/${template}/static/`;
+  return mapStrings(layout, (s) => { const m = s.match(OWN_STATIC); return m ? base + m[1] : s; });
+}
+export function unresolveTemplatePaths(layout: unknown, template?: string): unknown {
+  if (!template || !bridge.assetBase) return layout;
+  const base = `${bridge.assetBase}/${template}/static/`;
+  return mapStrings(layout, (s) => (s.startsWith(base) ? "/static/" + s.slice(base.length) : s));
+}
 
 function Slide(p: SlideProps) {
   return (
@@ -57,7 +80,11 @@ function Slide(p: SlideProps) {
 export function mountSlide(container: HTMLElement, props: SlideProps) {
   addStyle();
   const root = createRoot(container);
-  const render = (p: SlideProps) => root.render(<Provider store={store}><Slide {...p} /></Provider>);
+  const render = (p: SlideProps) => {
+    const layout = resolveTemplatePaths(p.layout, p.template);
+    const onChange = p.onChange && ((l: unknown) => p.onChange?.(unresolveTemplatePaths(l, p.template)));
+    root.render(<Provider store={store}><Slide {...p} layout={layout} onChange={onChange} /></Provider>);
+  };
   render(props);
   return {
     update(next: SlideProps) { render(next); },

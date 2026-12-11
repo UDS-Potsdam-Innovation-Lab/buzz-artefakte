@@ -129,7 +129,7 @@ export function setupV2(ctx, kit, getSession) {
     const [tpl, setTpl] = React.useState(null);
     React.useEffect(() => { let on = true; loadTemplate(template).then((t) => on && setTpl(t)).catch(() => on && setTpl({ fonts: {} })); return () => { on = false; }; }, [template]);
     const props = () => ({
-      layout: slide.ui, edit, scale, slideId: slide.id, index: 0, fonts: tpl?.fonts,
+      layout: slide.ui, template, edit, scale, slideId: slide.id, index: 0, fonts: tpl?.fonts,
       onChange: edit ? (l) => { emitted.current = l; change.current?.(l); } : undefined,
     });
     React.useEffect(() => {
