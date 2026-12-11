@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { buzzKit, ensureStyle } from "../../../shared/buzz-kit.js";
 import { setupV2 } from "../../src/v2.js";
 import { SLIDES_CSS } from "../../src/plugin.js";
-import { fakeRelay, ME, BOB } from "../fake-relay.mjs";
+import { fakeRelay, ME, BOB, AGENT } from "../fake-relay.mjs";
 import { createDeckStore } from "../../src/deck-store.js";
 import { relayMetadataProblem } from "../relay-media-check.mjs";
 
@@ -41,9 +41,17 @@ const attachments = { upload: async (file, channel, signal, progress) => {
 } };
 const media = (url) => { if (url.startsWith(RELAY)) { window.mediaCalls++; return relayMedia.get(url); } return /^https:/.test(url) ? url : undefined; };
 window.uploads = [];
-const withUploads = (s) => Object.assign(Object.create(s), { media, attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
+// Chat-Kanal für „Mit KI“: ?chat=agent (Kanal mit Agent „Fizz“) oder ?chat=leer (ohne Agent); gesendete Nachrichten in window.sent.
+const CHAT = "0f2e50d9-0c7f-4681-b584-8cc65b08d71b";
+const chatMode = params.get("chat");
+window.sent = [];
+const profileMap = new Map([[AGENT, { name: "Fizz", isAgent: true }], [BOB, { name: "Bob" }], [ME, { name: "Jan" }]]);
+const chatExtras = { profiles: { snapshot: () => profileMap, subscribe: () => () => {}, ensure: async () => {} },
+  channels: { get: (id) => (id === CHAT ? { id, members: chatMode === "leer" ? [ME, BOB] : [ME, BOB, AGENT] } : undefined) },
+  messages: { send: async (channel, text, mentions) => { window.sent.push({ channel, text, mentions }); return "m1"; } } };
+const withUploads = (s) => Object.assign(Object.create(s), chatExtras, { media, attachments: { upload: async (...a) => { window.uploads.push(a[1]); return attachments.upload(...a); } } });
 const v2 = setupV2(ctx, kit, () => withUploads(relay.session(viewer)));
-window.v2store = v2.store; window.storeFor = (who) => createDeckStore(() => relay.session(who === "bob" ? BOB : ME)); window.setViewer = (v) => { viewer = v === "bob" ? BOB : ME; };
+window.v2store = v2.store; window.storeFor = (who) => createDeckStore(() => relay.session(who === "bob" ? BOB : who === "agent" ? AGENT : ME)); window.setViewer = (v) => { viewer = v === "bob" ? BOB : ME; };
 // Echtes Plugin-CSS (wie in Buzz), kein eigenes Test-CSS: das Host-CSS der Buzz-App lädt index.html (host.css, siehe test/v2/host-css.mjs).
 ensureStyle("uds-slides-css", SLIDES_CSS);
 document.documentElement.dataset.colorMode = params.get("mode") === "light" ? "light" : "dark";
@@ -51,7 +59,7 @@ document.documentElement.dataset.colorMode = params.get("mode") === "light" ? "l
 function App() {
   const [open, setOpen] = React.useState(null);
   window.openDeck = setOpen;
-  return open ? <v2.Editor key={open.id} channel={open.channel} id={open.id} onBack={() => setOpen(null)} /> : <v2.Overview onOpen={(d) => setOpen(d)} />;
+  return open ? <v2.Editor key={open.id} channel={open.channel} id={open.id} onBack={() => setOpen(null)} chatChannel={chatMode ? CHAT : undefined} /> : <v2.Overview onOpen={(d) => setOpen(d)} />;
 }
 createRoot(document.getElementById("root")).render(<div className="shell-background" style={{ height: "100vh", background: "var(--surface-panel)", color: "var(--text-standard)" }}><App /></div>);
 window.ready = true;

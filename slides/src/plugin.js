@@ -460,12 +460,12 @@ export function apply(ctx) {
             : h(kit.EmptyState, { icon: ICON, title: "Noch keine Foliensätze", description: "Lege einen an oder bitte einen Agent darum." })));
   }
   // Foliensatz v2 neben dem Chat (wie Docs-Links): Ziel uds-slides:p:<speicher>:<id>.
-  function PresentationPanel({ target }) {
+  function PresentationPanel({ target, channelContext }) {
     const [title, setTitle] = React.useState("Foliensatz");
     ctx.panels.useTabTitle?.(title);
     const m = typeof target === "string" ? PRESENTATION_TARGET.exec(target) : null;
     if (!m) return h("p", { role: "status", style: { padding: 16 } }, "Unbekannter Foliensatz.");
-    return h(v2.Editor, { key: m[2], channel: m[1], id: m[2], compact: true, onTitle: setTitle });
+    return h(v2.Editor, { key: m[2], channel: m[1], id: m[2], compact: true, onTitle: setTitle, chatChannel: channelContext?.channelId });
   }
   ctx.panels.register({
     id: "presentation", title: "Foliensatz", inline: false, keepOpen: true,

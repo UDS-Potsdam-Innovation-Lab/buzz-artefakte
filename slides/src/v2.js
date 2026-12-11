@@ -4,6 +4,7 @@
 // Zeile „zuletzt gespeichert von …“, Verlauf, Papierkorb.
 // Die Folien selbst rendert Presentons Konva-Oberfläche in eigenen React-Wurzeln (mountSlide);
 // alles Drumherum nutzt das React und die Bedienelemente der Buzz-App.
+import { agentsIn, aiMessage } from "./ai-request.js";
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
 import { mountSlide, bridge, SLIDE_W, SLIDE_H } from "./presenton/editor";
 import { listTemplates, loadTemplate } from "./presenton/assets";
@@ -27,6 +28,7 @@ const EMPTY = new Map();
 
 // Tabler-Icons (Strich 2), wie die Buzz-Icons.
 const ICONS = {
+  sparkles: ["M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2zm0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2zm-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6z"],
   share: ["M3 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M15 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0", "M8.7 10.7l6.6 -3.4", "M8.7 13.3l6.6 3.4"],
   dots: ["M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"],
   filter: ["M4 4h16v2.172a2 2 0 0 1 -.586 1.414l-4.414 4.414v7l-6 2v-8.5l-4.48 -4.928a2 2 0 0 1 -.52 -1.345v-2.227z"],
@@ -383,9 +385,63 @@ export function setupV2(ctx, kit, getSession) {
       status ?? (err ? h("span", { role: "alert", className: "uds-error text-body-sm" }, err) : h("span", { className: "text-caption text-subtle uds-sl-insert-hint" }, "Element anklicken zum Bearbeiten · Entf löscht")));
   }
 
+  // ---------- Mit KI (Agent im Chat-Kanal) ----------
+  const listOf = (s) => { const q = s?.channels; q?.ensureList?.(); return q?.list?.()?.channels ?? []; };
+  function membersOf(s, ch) { return s?.channels?.get?.(ch)?.members ?? listOf(s).find((c) => c.id === ch)?.members ?? []; }
+  function AiBar({ d, slideNo, chatChannel, canShare }) {
+    const s = getSession();
+    const [chans, setChans] = React.useState(null);
+    const [channel, setChannel] = React.useState(chatChannel ?? "");
+    const [agent, setAgent] = React.useState("");
+    const [scope, setScope] = React.useState("deck");
+    const [prompt, setPrompt] = React.useState("");
+    const [busy, setBusy] = React.useState(false);
+    const [msg, setMsg] = React.useState(null);
+    // Ohne Chat-Kanal (Seite im Dock): Kanäle mit Agenten zur Auswahl.
+    React.useEffect(() => { if (!chatChannel) kit.channels().then((cs) => setChans(cs.filter((c) => !c.dm))).catch(() => setChans([])); }, [chatChannel]);
+    const memberKeys = channel ? membersOf(s, channel) : [];
+    const profiles = useProfiles(memberKeys);
+    const agents = agentsIn(memberKeys, profiles, s?.viewer);
+    React.useEffect(() => { if (!agents.some((a) => a.pubkey === agent)) setAgent(agents[0]?.pubkey ?? ""); }, [agents.map((a) => a.pubkey).join(",")]);
+    const chosen = agents.find((a) => a.pubkey === agent);
+    const send = async (e) => {
+      e?.preventDefault?.();
+      if (!prompt.trim() || !chosen || !channel) return;
+      setBusy(true); setMsg(null);
+      try {
+        if (!s?.messages?.send) throw new Error("Nachrichten senden ist auf dieser Verbindung nicht möglich.");
+        // Der Agent braucht Bearbeiten-Zugriff auf den privaten Foliensatz.
+        const sh = await store.sharing(d);
+        const role = sh.roles[chosen.pubkey];
+        if (!role || role === "guest") {
+          if (!canShare) throw new Error(`${chosen.name} hat keinen Bearbeiten-Zugriff, und du darfst diesen Foliensatz nicht teilen. Bitte die Besitzer:in, ihn mit ${chosen.name} zu teilen.`);
+          await store.share(d, chosen.pubkey, "edit");
+        }
+        const text = aiMessage({ agent: chosen, title: d.title, link: presentationLink(d), scope, slideNo, slideCount: d.deck.slides.length, prompt });
+        await s.messages.send(channel, text, [chosen.pubkey]);
+        setPrompt("");
+        setMsg({ ok: true, text: `Auftrag an ${chosen.name} im Chat geschickt${!role || role === "guest" ? " (darf den Foliensatz jetzt bearbeiten)" : ""}. Änderungen erscheinen hier live.` });
+      } catch (err) { setMsg({ ok: false, text: errText(err) }); } finally { setBusy(false); }
+    };
+    const noAgent = channel && !agents.length;
+    return h("form", { className: "uds-sl-ai", onSubmit: send, "aria-label": "Mit KI ändern" },
+      h("span", { className: "uds-sl-ai-mark", "aria-hidden": "true" }, h(Icon, { name: "sparkles" })),
+      h("input", { className: "uds-sl-ai-input", "aria-label": "Auftrag an die KI", placeholder: scope === "slide" ? `Folie ${slideNo} ändern, z. B. „kürzer, als Tabelle“` : "Was soll die KI tun? z. B. „Mach 6 Folien zum Thema …“", value: prompt, disabled: busy, onChange: (e) => setPrompt(e.target.value) }),
+      h("select", { "aria-label": "Umfang", value: scope, onChange: (e) => setScope(e.target.value) },
+        h("option", { value: "deck" }, "Ganzer Satz"), h("option", { value: "slide", disabled: !slideNo }, `Folie ${slideNo || ""}`)),
+      !chatChannel ? h("select", { "aria-label": "Kanal", value: channel, onChange: (e) => setChannel(e.target.value) },
+        h("option", { value: "" }, chans === null ? "Kanäle laden …" : "Kanal wählen"),
+        ...(chans ?? []).map((c) => h("option", { key: c.id, value: c.id }, "#" + c.name))) : null,
+      agents.length > 1 ? h("select", { "aria-label": "Agent", value: agent, onChange: (e) => setAgent(e.target.value) }, ...agents.map((a) => h("option", { key: a.pubkey, value: a.pubkey }, a.name))) : null,
+      h(Btn, { type: "submit", size: "sm", variant: "prominent", loading: busy, disabled: !prompt.trim() || !chosen }, chosen ? `An ${chosen.name}` : "Senden"),
+      noAgent ? h("p", { className: "uds-sl-ai-msg text-caption text-subtle", role: "status" }, "In diesem Kanal ist kein Agent. Hole einen Agenten in den Kanal, dann kann er den Foliensatz ändern.") :
+        !channel ? h("p", { className: "uds-sl-ai-msg text-caption text-subtle" }, "Wähle den Kanal, in dem dein Agent arbeitet. Der Auftrag erscheint dort als Nachricht.") :
+        msg ? h("p", { className: "uds-sl-ai-msg text-caption " + (msg.ok ? "text-subtle" : "uds-error"), role: msg.ok ? "status" : "alert" }, msg.text) : null);
+  }
+
   // ---------- Editor ----------
   // compact: neben dem Chat (ohne Zurück); onTitle meldet den Titel für den Tab.
-  function Editor({ channel, id, onBack, compact = false, onTitle }) {
+  function Editor({ channel, id, onBack, compact = false, onTitle, chatChannel }) {
     const [d, setD] = React.useState(null);
     const [error, setError] = React.useState("");
     const [notice, setNotice] = React.useState("");
@@ -394,6 +450,7 @@ export function setupV2(ctx, kit, getSession) {
     const [dialog, setDialog] = React.useState(null);
     const [show, setShow] = React.useState(false);
     const [me, setMe] = React.useState(undefined);
+    const [shareOk, setShareOk] = React.useState(false);
     const [revoked, setRevoked] = React.useState(false);
     const pending = React.useRef(null);
     const timer = React.useRef(0);
@@ -407,7 +464,7 @@ export function setupV2(ctx, kit, getSession) {
     const interrupted = useLiveInterrupted();
     const canEdit = !revoked && !!me && me !== "read" && !d?.deleted;
 
-    const loadSharing = React.useCallback((signal) => store.sharing({ channel, id }, signal).then((s) => setMe(s.me ?? "read")).catch(() => setMe((m) => m ?? "read")), [channel, id]);
+    const loadSharing = React.useCallback((signal) => store.sharing({ channel, id }, signal).then((s) => { setMe(s.me ?? "read"); setShareOk(!!s.canShare); }).catch(() => setMe((m) => m ?? "read")), [channel, id]);
     const refresh = React.useCallback(async () => {
       try {
         const fresh = await store.get(channel, id);
@@ -498,6 +555,7 @@ export function setupV2(ctx, kit, getSession) {
             h("span", null, k + 1), h(PSlide, { template: d.deck.template, slide: s, scale: 140 / SLIDE_W }))),
           canEdit ? h(Btn, { size: "sm", onClick: () => setDialog("add") }, "+ Folie") : null),
         h("div", { className: "uds-sl-center" },
+        canEdit ? h(AiBar, { d, slideNo: slide ? at + 1 : 0, chatChannel, canShare: shareOk }) : null,
         canEdit && slide ? h(InsertBar, { template: d.deck.template, channel: d.channel,
           onInsert: (el) => change((deck) => { const s = deck.slides.find((x) => x.id === slide.id); if (s) s.ui = insertElement(s.ui, el); return deck; }) }) : null,
         h("div", { ref: stageRef, className: "uds-sl-stage" },
@@ -622,6 +680,12 @@ export function setupV2(ctx, kit, getSession) {
 }
 
 export const V2_CSS = `
+.uds-sl-ai{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);margin:var(--space-2) var(--space-3) 0;border:1px solid var(--border-standard);border-radius:var(--radius-row,10px);background:var(--surface-inset-subtle,transparent)}
+.uds-sl-ai-mark{display:inline-flex;color:var(--affordance-accent-prominent)}
+.uds-sl-ai-input{all:unset;box-sizing:border-box;flex:1 1 240px;min-width:160px;font:inherit;font-size:var(--text-body-sm,14px);color:var(--text-standard);padding:6px 4px}
+.uds-sl-ai-input::placeholder{color:var(--text-subtle,var(--text-metadata))}
+.uds-sl-ai select{font:inherit;font-size:var(--text-caption,12px);color:var(--text-standard);background:transparent;border:1px solid var(--border-standard);border-radius:var(--radius-control,6px);padding:4px 6px;max-width:180px}
+.uds-sl-ai-msg{flex-basis:100%;margin:0}
 .uds-sl-picker{position:fixed;inset:auto 24px 24px auto;z-index:1000;width:min(720px,calc(100vw - 48px));max-height:min(80vh,720px);overflow:auto;display:flex;flex-direction:column;gap:var(--space-3);padding:var(--space-4);background:var(--surface-raised,var(--background,#fff));border:1px solid var(--border-standard);border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,.25)}
 .uds-sl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--space-3)}
 .uds-sl-pick{all:unset;box-sizing:border-box;cursor:pointer;display:grid;gap:6px;justify-items:start;font-size:12px;color:var(--text-metadata)}

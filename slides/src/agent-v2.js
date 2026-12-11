@@ -19,6 +19,13 @@ Foliensätze sind privat: Jeder hat einen eigenen Speicher. Zugriff haben die Be
 4. Die Karte erscheint im Chat; die Besitzer:in öffnet sie und präsentiert/exportiert selbst.
 5. Änderungen: slides_get (liefert pro Folie index, layout, content), dann slides_update mit ops. {op:"set", index, content} ändert nur die angegebenen Felder. Listen (Karten, Punkte) ersetzt du als Ganzes; Anzahl innerhalb der Grenzen des Layouts.
 
+## Aufträge aus der Oberfläche („Mit KI“)
+Menschen schicken dir aus dem Editor eine Nachricht mit Erwähnung, Auftrag und Foliensatz-Link ("Betrifft Folie 3 von 8 in [🖼 Titel](buzz://plugin?…route.view=p…)"). Dann:
+1. slides_get mit dem Link als id, slides_templates für die Layouts der Vorlage.
+2. Den Auftrag mit slides_update in genau diesem Foliensatz umsetzen. Bei "Folie N" nur index N-1 ändern. Keinen neuen Foliensatz anlegen, keine neue Karte posten.
+3. Kurz im Chat antworten, was du geändert hast. Die Person sieht die Änderung live im Editor.
+Hast du keinen Zugriff, sag das im Chat; die Besitzer:in teilt den Foliensatz dann mit dir.
+
 ## Gute Folien
 Eine Aussage pro Folie, kurze Texte (Grenzen aus dem Schema einhalten, sonst läuft Text über), Details in notes. Icons sind Phosphor-Namen (rocket, users, chart-line, lightbulb, check-circle, …). Bilder nur als Adresse; ohne Bild bleibt der Platzhalter.
 
