@@ -28,3 +28,23 @@ export function aiMessage({ agent, title, link, scope, slideNo, slideCount, prom
       : "Lies ihn mit slides_get und ändere ihn mit slides_update (Folien ergänzen, umbauen oder umschreiben). Lege keinen neuen Foliensatz an.",
   ].join("\n");
 }
+
+/**
+ * Auftrag „Mit KI umstellen“: Die Oberfläche hat Folie slideNo schon mechanisch auf das Layout to umgestellt;
+ * der Agent verteilt den bisherigen Inhalt (before, Layout from) sinnvoll neu.
+ */
+export function relayoutMessage({ agent, title, link, slideNo, slideCount, from, to, before, notes }) {
+  const json = JSON.stringify(before ?? {}, null, 1);
+  return [
+    `@${agent.name} Bitte stelle Folie ${slideNo} auf das Layout „${to}“ um und nimm dabei alle Inhalte mit.`,
+    "",
+    `Betrifft Folie ${slideNo} von ${slideCount} in [🖼 ${md(title)}](${link}).`,
+    `Ich habe sie schon vom Layout „${from}“ auf „${to}“ umgestellt; das Plugin hat die Inhalte nur mechanisch zugeordnet. Verteile den bisherigen Inhalt jetzt sinnvoll mit slides_update {op:"set", index: ${slideNo - 1}, content} (Felder: slides_templates mit Vorlage und Layout „${to}“): Titel bleibt Titel, Punkte werden zu Karten oder Spalten und umgekehrt, kürze auf die Grenzen des Layouts, erfinde nichts dazu. Was keinen Platz hat, kommt in notes. Andere Folien bleiben, wie sie sind.`,
+    "",
+    "Bisheriger Inhalt:",
+    "```json",
+    json.length > 12000 ? json.slice(0, 12000) + "\n…" : json,
+    "```",
+    ...(notes ? ["", "Bisherige Notizen:", String(notes).slice(0, 2000)] : []),
+  ].join("\n");
+}

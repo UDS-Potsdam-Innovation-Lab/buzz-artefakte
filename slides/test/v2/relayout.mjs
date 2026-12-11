@@ -52,6 +52,37 @@ await p.keyboard.press("Meta+z");
 await p.waitForTimeout(2800);
 const back = await p.evaluate(async () => { const me = window.storeFor("me"); const [d] = await me.list(); const x = await me.get(d.channel, d.id); return x.deck.slides[1].layout; });
 check(back === "karten", "⌘Z stellt das alte Layout her: " + back);
+
+// „Mit KI umstellen“: Agent im Chat-Kanal bekommt den Auftrag mit dem bisherigen Inhalt.
+{
+  const q = await b.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+  q.on("pageerror", (e) => problems.push(`ki pageerror: ${e.message}`));
+  await q.exposeFunction("hostBytes", async (url) => { const r = await fetch(url); return { status: r.status, b64: Buffer.from(await r.arrayBuffer()).toString("base64") }; });
+  await q.goto("http://localhost:5412/index-host.html?mode=dark&chat=agent");
+  await q.waitForFunction(() => window.ready);
+  await q.getByRole("button", { name: "Neuer Foliensatz" }).first().click();
+  await q.getByRole("button", { name: /FWU/ }).first().click();
+  await q.getByRole("button", { name: "+ Folie" }).waitFor({ timeout: 20000 });
+  await q.waitForTimeout(1500);
+  await q.getByRole("button", { name: "Folie 1", exact: true }).click();
+  await q.getByRole("button", { name: "Layout wechseln" }).click();
+  const dk = q.getByRole("dialog", { name: "Layout wechseln" });
+  await dk.waitFor(); await q.waitForTimeout(2000);
+  const box = dk.getByRole("checkbox", { name: /Mit KI umstellen/ });
+  check(await box.count() === 1 && !(await box.isDisabled()), "KI-Option da");
+  await box.check();
+  await q.screenshot({ path: `${O}relayout-ki-dialog.png` });
+  await dk.getByRole("button", { name: /^karten$/i }).first().click();
+  await q.getByRole("status").filter({ hasText: "Auftrag an Fizz" }).waitFor({ timeout: 8000 }).then(() => check(true, "KI-Bestätigung"), () => check(false, "KI-Bestätigung"));
+  const sent = await q.evaluate(() => window.sent);
+  check(sent.length === 1 && sent[0].mentions?.[0] === "c".repeat(64), "Auftrag an Agent gesendet");
+  check(/Layout „karten“/.test(sent[0]?.text ?? "") && /```json/.test(sent[0]?.text ?? "") && /index: 0/.test(sent[0]?.text ?? ""), "Auftrag nennt Layout, Folie und bisherigen Inhalt");
+  const now = await q.evaluate(async () => { const me = window.storeFor("me"); const [d] = await me.list(); const x = await me.get(d.channel, d.id); return { layout: x.deck.slides[0].layout, notes: x.deck.slides[0].notes ?? "" }; });
+  check(now.layout === "karten", "Layout sofort gewechselt: " + now.layout);
+  check(!now.notes.includes("nicht untergebracht"), "mit KI keine Notiz-Reste");
+  await q.screenshot({ path: `${O}relayout-ki-fertig.png` });
+  console.log(sent[0]?.text);
+}
 await b.close();
 console.log(problems.length ? "PROBLEME:\n" + problems.join("\n") : "relayout: alles ok");
 process.exit(problems.length ? 1 : 0);

@@ -4,6 +4,7 @@
 // den Agenten als Mitglied auf. Andere Personen bekommen Zugriff nur über „Teilen“ in der Oberfläche.
 import { createDeckStore, slideFromLayout, cleanSlide, newSlideId } from "./deck-store.js";
 import { contentSchema, readContent, applyContent, checkContent } from "./content.js";
+import { relayout } from "./relayout.js";
 
 const LINK = /route\.channel=([0-9a-f-]{36})&route\.id=([0-9a-f-]{36})/;
 const ICON_DATA = /^\/?static\/icons\/([a-z]+)\/([a-z0-9-]+\.svg)$/;
@@ -18,6 +19,7 @@ Foliensätze sind privat: Jeder hat einen eigenen Speicher. Zugriff haben die Be
 3. slides_create mit title, template und slides [{layout, content, notes}]. content hat die Form des Layouts: {<Bereich>: {<Feld>: Text | {icon} | {url} | [Einträge]}}. Fehlende Felder behalten den Beispieltext der Vorlage – fülle also alle Textfelder.
 4. Die Karte erscheint im Chat; die Besitzer:in öffnet sie und präsentiert/exportiert selbst.
 5. Änderungen: slides_get (liefert pro Folie index, layout, content), dann slides_update mit ops. {op:"set", index, content} ändert nur die angegebenen Felder. Listen (Karten, Punkte) ersetzt du als Ganzes; Anzahl innerhalb der Grenzen des Layouts.
+6. Layout wechseln: {op:"set", index, layout, content} mit dem vollständigen Inhalt im neuen Layout (Felder aus slides_templates mit template + layout). Nimm alle bisherigen Inhalte mit und verteile sie nach Bedeutung: Titel bleibt Titel, Punkte werden Karten oder Spalten (und umgekehrt), lange Texte kürzt du auf die Grenzen des Layouts statt sie wegzulassen. Erfinde nichts dazu; was nicht passt, kommt in notes. Ohne content verteilt das Plugin selbst, so gut es geht, und meldet nicht Untergebrachtes als Warnung.
 
 ## Aufträge aus der Oberfläche („Mit KI“)
 Menschen schicken dir aus dem Editor eine Nachricht mit Erwähnung, Auftrag und Foliensatz-Link ("Betrifft Folie 3 von 8 in [🖼 Titel](buzz://plugin?…route.view=p…)"). Dann:
@@ -70,31 +72,16 @@ export function agentToolsV2(deps) {
     return s.type ?? "?";
   }
 
-  /** Nur die Teile von value, die ins Schema passen (für Layoutwechsel). */
-  function fit(schema, value) {
-    if (schema?.type === "object" && value && typeof value === "object" && !Array.isArray(value)) {
-      const out = {};
-      for (const [k, v] of Object.entries(value)) if (schema.properties?.[k]) { const f = fit(schema.properties[k], v); if (f !== undefined) out[k] = f; }
-      return Object.keys(out).length ? out : undefined;
-    }
-    if (schema?.type === "array") return Array.isArray(value) ? value.slice(0, schema.maxItems ?? value.length).map((x) => fit(schema.items ?? {}, x) ?? x) : undefined;
-    if (schema?.type === "string") return typeof value === "string" ? value : undefined;
-    return value;
-  }
   // Eingaben → Folie: Layout aus der Vorlage, Inhalt einsetzen, prüfen.
   function build(t, spec, base) {
     const switching = !!spec.layout && (!base || spec.layout !== base.layout);
-    const slide = switching ? slideFromLayout(layoutOf(t, spec.layout)) : cleanSlide(base);
+    const to = switching ? layoutOf(t, spec.layout) : null;
+    const moved = switching && base ? relayout(base, t.layouts.find((x) => x?.id === base.layout), to, { notes: false }) : null;
+    const slide = moved ? moved.slide : switching ? slideFromLayout(to) : cleanSlide(base);
     if (base?.id) slide.id = base.id;
     if (base?.notes && switching) slide.notes = base.notes;
-    if (switching && base) {
-      // Layout gewechselt: bisherigen Inhalt mitnehmen, soweit Bereiche und Felder passen.
-      const prev = readContent(base.ui);
-      const schema = contentSchema(slide.ui);
-      const keep = fit(schema, prev);
-      if (keep && !checkContent(schema, keep).errors.length) slide.ui = applyContent(slide.ui, keep);
-    }
     const warnings = [];
+    if (moved?.dropped.length && spec.content === undefined) warnings.push(`Layoutwechsel: nicht untergebracht: ${moved.dropped.map((x) => JSON.stringify(x)).join(", ")} – mit content verteilen oder in notes übernehmen`);
     if (spec.content !== undefined) {
       const schema = contentSchema(slide.ui);
       const { errors, warnings: w } = checkContent(schema, spec.content);

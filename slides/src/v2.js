@@ -4,8 +4,9 @@
 // Zeile „zuletzt gespeichert von …“, Verlauf, Papierkorb.
 // Die Folien selbst rendert Presentons Konva-Oberfläche in eigenen React-Wurzeln (mountSlide);
 // alles Drumherum nutzt das React und die Bedienelemente der Buzz-App.
-import { agentsIn, aiMessage } from "./ai-request.js";
+import { agentsIn, aiMessage, relayoutMessage } from "./ai-request.js";
 import { relayout } from "./relayout.js";
+import { readContent } from "./content.js";
 import { moveSlides, nudgeSlides, duplicateSlides, deleteSlides, selectAfterClick, createHistory } from "./rail.js";
 import { createDeckStore, slideFromLayout, cleanDeck, newSlideId, ACCESS } from "./deck-store.js";
 import { mountSlide, bridge, SLIDE_W, SLIDE_H, hasExternalImages } from "./presenton/editor";
@@ -201,8 +202,11 @@ export function setupV2(ctx, kit, getSession) {
 
   // ---------- Vorlagen- und Layout-Auswahl ----------
   // Layout-Auswahl. Mit current (Folie): „Layout wechseln“ – die Kacheln zeigen den Inhalt der Folie im jeweiligen Layout.
-  function LayoutPicker({ template, onPick, onClose, current }) {
+  const AI_RELAYOUT_KEY = "uds-slides-relayout-ai.v1";
+  function LayoutPicker({ template, onPick, onClose, current, agent }) {
     const [tpl, setTpl] = React.useState(null);
+    const [withAi, setWithAi] = React.useState(() => { try { return localStorage.getItem(AI_RELAYOUT_KEY) === "1"; } catch { return false; } });
+    const toggleAi = (v) => { setWithAi(v); try { localStorage.setItem(AI_RELAYOUT_KEY, v ? "1" : "0"); } catch { /* egal */ } };
     const [error, setError] = React.useState("");
     React.useEffect(() => { loadTemplate(template).then(setTpl).catch((e) => setError(errText(e))); }, [template]);
     const from = current && tpl ? tpl.layouts.find((l) => l.id === current.layout) : null;
@@ -210,9 +214,14 @@ export function setupV2(ctx, kit, getSession) {
     return h(Modal, current ? { title: "Layout wechseln", description: "Der Inhalt der Folie wird übernommen, soweit er ins neue Layout passt.", onClose }
       : { title: "Folie hinzufügen", description: "Wähle ein Layout der Vorlage.", onClose },
       error ? h("p", { role: "alert", className: "uds-error" }, error) : null,
+      current ? h("label", { className: "uds-sl-ai-toggle text-body-sm" + (agent ? "" : " text-subtle") },
+        h("input", { type: "checkbox", checked: !!agent && withAi, disabled: !agent, onChange: (e) => toggleAi(e.target.checked) }),
+        h("span", { className: "uds-sl-ai-mark", "aria-hidden": "true" }, h(Icon, { name: "sparkles" })),
+        agent ? `Mit KI umstellen: ${agent.name} verteilt die Inhalte danach sinnvoll und kürzt, wo nötig.`
+          : "Mit KI umstellen geht, wenn ein Agent im Chat-Kanal ist.") : null,
       !tpl ? h("p", { role: "status", className: "text-body-sm text-subtle" }, "Vorlage lädt …") :
         h("div", { className: "uds-sl-grid" }, ...tpl.layouts.map((l) => h("button", { key: l.id, type: "button", className: "uds-sl-pick", title: l.id,
-          "aria-current": current && current.layout === l.id ? "true" : undefined, onClick: () => onPick(l, from) },
+          "aria-current": current && current.layout === l.id ? "true" : undefined, onClick: () => onPick(l, from, !!agent && withAi) },
           h(PSlide, { template, slide: { id: (current ? "re-" : "pick-") + l.id, ui: preview(l) }, scale: 200 / SLIDE_W }),
           h("span", null, l.id.replace(/_/g, " "), current && current.layout === l.id ? " (aktuell)" : "")))));
   }
@@ -558,6 +567,27 @@ export function setupV2(ctx, kit, getSession) {
   // ---------- Mit KI (Agent im Chat-Kanal) ----------
   const listOf = (s) => { const q = s?.channels; q?.ensureList?.(); return q?.list?.()?.channels ?? []; };
   function membersOf(s, ch) { return s?.channels?.get?.(ch)?.members ?? listOf(s).find((c) => c.id === ch)?.members ?? []; }
+  // Auftrag an einen Agenten schicken; der Agent bekommt vorher Bearbeiten-Zugriff, wenn nötig. → true, wenn neu geteilt.
+  async function sendToAgent({ d, agent, channel, canShare, text }) {
+    const s = getSession();
+    if (!s?.messages?.send) throw new Error("Nachrichten senden ist auf dieser Verbindung nicht möglich.");
+    const sh = await store.sharing(d);
+    const role = sh.roles[agent.pubkey];
+    const shared = !role || role === "guest";
+    if (shared) {
+      if (!canShare) throw new Error(`${agent.name} hat keinen Bearbeiten-Zugriff, und du darfst diesen Foliensatz nicht teilen. Bitte die Besitzer:in, ihn mit ${agent.name} zu teilen.`);
+      await store.share(d, agent.pubkey, "edit");
+    }
+    await s.messages.send(channel, text, [agent.pubkey]);
+    return shared;
+  }
+  // Erster Agent im Chat-Kanal (für „Mit KI umstellen“ beim Layoutwechsel).
+  function useChannelAgent(channel) {
+    const s = getSession();
+    const memberKeys = channel ? membersOf(s, channel) : [];
+    const profiles = useProfiles(memberKeys);
+    return agentsIn(memberKeys, profiles, s?.viewer)[0] ?? null;
+  }
   function AiBar({ d, slideNo, chatChannel, canShare }) {
     const s = getSession();
     const [chans, setChans] = React.useState(null);
@@ -579,18 +609,10 @@ export function setupV2(ctx, kit, getSession) {
       if (!prompt.trim() || !chosen || !channel) return;
       setBusy(true); setMsg(null);
       try {
-        if (!s?.messages?.send) throw new Error("Nachrichten senden ist auf dieser Verbindung nicht möglich.");
-        // Der Agent braucht Bearbeiten-Zugriff auf den privaten Foliensatz.
-        const sh = await store.sharing(d);
-        const role = sh.roles[chosen.pubkey];
-        if (!role || role === "guest") {
-          if (!canShare) throw new Error(`${chosen.name} hat keinen Bearbeiten-Zugriff, und du darfst diesen Foliensatz nicht teilen. Bitte die Besitzer:in, ihn mit ${chosen.name} zu teilen.`);
-          await store.share(d, chosen.pubkey, "edit");
-        }
         const text = aiMessage({ agent: chosen, title: d.title, link: presentationLink(d), scope, slideNo, slideCount: d.deck.slides.length, prompt });
-        await s.messages.send(channel, text, [chosen.pubkey]);
+        const shared = await sendToAgent({ d, agent: chosen, channel, canShare, text });
         setPrompt("");
-        setMsg({ ok: true, text: `Auftrag an ${chosen.name} im Chat geschickt${!role || role === "guest" ? " (darf den Foliensatz jetzt bearbeiten)" : ""}. Änderungen erscheinen hier live.` });
+        setMsg({ ok: true, text: `Auftrag an ${chosen.name} im Chat geschickt${shared ? " (darf den Foliensatz jetzt bearbeiten)" : ""}. Änderungen erscheinen hier live.` });
       } catch (err) { setMsg({ ok: false, text: errText(err) }); } finally { setBusy(false); }
     };
     const noAgent = channel && !agents.length;
@@ -774,6 +796,7 @@ export function setupV2(ctx, kit, getSession) {
     const [status, setStatus] = React.useState("");
     const [dialog, setDialog] = React.useState(null);
     const [exp, setExp] = React.useState("");
+    const chatAgent = useChannelAgent(chatChannel);
     const exporting = React.useRef(false);
     // Rückgängig/Wiederholen für den ganzen Satz; Auswahl in der Folienleiste (ids), Anker für ⇧-Klick.
     const hist = React.useRef(null);
@@ -1067,12 +1090,27 @@ export function setupV2(ctx, kit, getSession) {
             picked.length === 1 ? h(Btn, { size: "sm", onClick: () => setDialog("relayout") }, "Layout wechseln") : null,
             h(Btn, { size: "sm", variant: "destructive", title: "Entf", onClick: remove }, picked.length > 1 ? `${picked.length} Folien löschen` : "Folie löschen")) : null,
           sideTab === "slide" ? h("p", { className: "text-caption text-subtle" }, `Vorlage: ${d.deck.template} · ${slides.length} Folien · #${d.shortId}`) : null)),
-      dialog === "relayout" && slide ? h(LayoutPicker, { template: d.deck.template, current: slide, onClose: () => setDialog(null), onPick: (l, from) => {
+      dialog === "relayout" && slide ? h(LayoutPicker, { template: d.deck.template, current: slide, agent: canEdit && chatChannel ? chatAgent : null, onClose: () => setDialog(null), onPick: (l, from, ai) => {
         setDialog(null);
         if (l.id === slide.layout) return;
-        const r = relayout(slide, from, l);
+        const r = relayout(slide, from, l, { notes: !ai });
+        const no = slides.findIndex((x) => x.id === slide.id) + 1;
         change((deck) => { const k = deck.slides.findIndex((x) => x.id === slide.id); if (k >= 0) deck.slides[k] = r.slide; return deck; }, undefined, "rail");
-        setExp(r.dropped.length ? `Layout gewechselt. Nicht untergebracht: ${r.dropped.map((t) => `„${t.length > 40 ? t.slice(0, 40) + "…" : t}“`).join(", ")}. Rückgängig mit Befehl+Z.` : "Layout gewechselt.");
+        const short = r.dropped.map((t) => `„${t.length > 40 ? t.slice(0, 40) + "…" : t}“`).join(", ");
+        if (ai && chatAgent) {
+          setExp(`Layout gewechselt. ${chatAgent.name} verteilt die Inhalte jetzt neu …`);
+          const text = relayoutMessage({ agent: chatAgent, title: d.title, link: presentationLink(d), slideNo: no, slideCount: slides.length, from: slide.layout, to: l.id, before: readContent(slide.ui), notes: slide.notes });
+          void new Promise((ok) => setTimeout(ok, 0)).then(() => flush()).then(() => sendToAgent({ d, agent: chatAgent, channel: chatChannel, canShare: shareOk, text }))
+            .then(() => setExp(`Layout gewechselt. Auftrag an ${chatAgent.name} im Chat – die Folie ändert sich gleich live.`))
+            .catch((e) => {
+              // Ohne KI nichts verlieren: Übriges in die Notizen.
+              if (r.dropped.length) change((deck) => { const k = deck.slides.findIndex((x) => x.id === slide.id); if (k >= 0) deck.slides[k] = relayout(slide, from, l).slide; return deck; });
+              setExp(`Layout gewechselt, KI-Auftrag fehlgeschlagen: ${errText(e)}${r.dropped.length ? " Nicht Untergebrachtes steht in den Notizen." : ""}`);
+            });
+          setTimeout(() => setExp((v) => (v.startsWith("Layout gewechselt") ? "" : v)), 15000);
+          return;
+        }
+        setExp(r.dropped.length ? `Layout gewechselt. Nicht untergebracht (steht in den Notizen): ${short}. Rückgängig mit Befehl+Z.` : "Layout gewechselt.");
         setTimeout(() => setExp((v) => (v.startsWith("Layout gewechselt") ? "" : v)), r.dropped.length ? 15000 : 5000);
       } }) : null,
       dialog === "add" ? h(LayoutPicker, { template: d.deck.template, onClose: () => setDialog(null), onPick: (l) => { change((deck) => { deck.slides.splice(at + 1, 0, slideFromLayout(l)); return deck; }, undefined, "rail"); setCur(slides.length ? at + 1 : 0); setDialog(null); } }) : null,
@@ -1186,6 +1224,8 @@ export function setupV2(ctx, kit, getSession) {
 export const V2_CSS = `
 .uds-sl-ai{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);margin:var(--space-2) var(--space-3) 0;border:1px solid var(--border-standard);border-radius:var(--radius-row,10px);background:var(--surface-inset-subtle,transparent)}
 .uds-sl-ai-mark{display:inline-flex;color:var(--affordance-accent-prominent)}
+.uds-sl-ai-toggle{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--space-3);cursor:pointer}
+.uds-sl-ai-toggle input{margin:0}
 .uds-sl-ai-input{all:unset;box-sizing:border-box;flex:1 1 240px;min-width:160px;font:inherit;font-size:var(--text-body-sm,14px);color:var(--text-standard);padding:6px 4px}
 .uds-sl-ai-input::placeholder{color:var(--text-subtle,var(--text-metadata))}
 .uds-sl-ai select{font:inherit;font-size:var(--text-caption,12px);color:var(--text-standard);background:transparent;border:1px solid var(--border-standard);border-radius:var(--radius-control,6px);padding:4px 6px;max-width:180px}

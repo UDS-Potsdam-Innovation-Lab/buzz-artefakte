@@ -32,7 +32,7 @@ test("Titel bleibt, Liste und Texte wandern in die Punkte, Beispieltexte nicht",
   const r = relayout(filled(), L.cards, L.bullets);
   const c = readContent(r.slide.ui);
   assert.equal(c.inhalt.titel, "Pilot");
-  assert.deepEqual(c.inhalt.punkte, ["12 Schulen", "300 Lehrkräfte", "Stand", "Netz langsam"]);
+  assert.deepEqual(c.inhalt.punkte, ["Stand: 12 Schulen · 300 Lehrkräfte", "Netz langsam"]);
   assert.equal(c.kopf.datum, "Datum");
   assert.ok(!JSON.stringify(c).includes("Karte B") && !JSON.stringify(c).includes("Beispieltext"));
   assert.deepEqual(r.dropped, []);
@@ -42,19 +42,53 @@ test("Titel bleibt, Liste und Texte wandern in die Punkte, Beispieltexte nicht",
   assert.ok(r.slide.ui.components.some((x) => x.id === "user_text_abc"), "eigenes Element fehlt");
 });
 
-test("Wenig Platz: übrige Texte werden gemeldet; zurück bleibt der Titel erhalten", () => {
+test("Wenig Platz: Karten werden zu Zeilen im Textfeld; zurück bleibt der Titel erhalten", () => {
   const r = relayout(filled(), L.cards, L.statement);
   const c = readContent(r.slide.ui);
   assert.equal(c.inhalt.titel, "Pilot");
-  assert.equal(c.inhalt.aussage, "Netz langsam");
-  assert.deepEqual(r.dropped, ["Stand", "12 Schulen · 300 Lehrkräfte"]);
+  assert.equal(c.inhalt.aussage, "• Stand: 12 Schulen · 300 Lehrkräfte\n• Netz langsam");
+  assert.deepEqual(r.dropped, []);
   const back = relayout(r.slide, L.statement, L.cards);
   assert.equal(readContent(back.slide.ui).inhalt.titel, "Pilot");
 });
 
-test("Liste wird gekürzt, wenn das Ziel weniger Punkte erlaubt", () => {
+test("Mehr Punkte als Karten: Punkte werden auf die Karten verteilt", () => {
   const s = slideFromLayout(L.bullets);
   s.ui = applyContent(s.ui, { inhalt: { punkte: ["1", "2", "3", "4", "5", "6"] } });
   const r = relayout(s, L.bullets, L.cards);
-  assert.deepEqual(readContent(r.slide.ui).inhalt.karte1_punkte, ["1", "2", "3", "4", "5", "6"]);
+  const c = readContent(r.slide.ui).inhalt;
+  assert.deepEqual(c.karte1_punkte, ["1", "2", "3"]);
+  assert.equal(c.karte2_text, "4\n5\n6");
+  assert.equal(c.karte1_titel, "");
+  assert.deepEqual(r.dropped, []);
+});
+
+const icon = (name) => ({ type: "image", name, is_icon: true, data: "/static/icons/bold/star-bold.svg" });
+const L2 = {
+  three: { id: "three", components: [{ id: "inhalt", elements: [text("titel", "Titel"),
+    icon("icon_1"), text("ueberschrift_1", "Erstes"), text("text_1", "Satz eins"),
+    icon("icon_2"), text("ueberschrift_2", "Zweites"), text("text_2", "Satz zwei"),
+    icon("icon_3"), text("ueberschrift_3", "Drittes"), text("text_3", "Satz drei")] }] },
+  only: { id: "only", components: [{ id: "inhalt", elements: [text("titel", "Titel")] }] },
+};
+
+test("Nummerierte Felder (ueberschrift_1, text_1 …) sind Einträge: Karten → drei Punkte", () => {
+  const r = relayout(filled(), L.cards, L2.three);
+  const c = readContent(r.slide.ui).inhalt;
+  assert.equal(c.titel, "Pilot");
+  assert.equal(c.ueberschrift_1, "Stand");
+  assert.equal(c.text_1, "12 Schulen\n300 Lehrkräfte");
+  assert.equal(c.ueberschrift_2, "");
+  assert.equal(c.text_2, "Netz langsam");
+  assert.equal(c.ueberschrift_3, "Drittes", "unbenutzter Eintrag behält den Platzhalter");
+  const back = readContent(relayout(r.slide, L2.three, L.bullets).slide.ui).inhalt;
+  assert.deepEqual(back.punkte, ["Stand: 12 Schulen\n300 Lehrkräfte", "Netz langsam"]);
+});
+
+test("Kein Platz: Texte landen in den Sprechernotizen, nichts geht verloren", () => {
+  const r = relayout(filled(), L.cards, L2.only);
+  assert.equal(readContent(r.slide.ui).inhalt.titel, "Pilot");
+  assert.ok(r.slide.notes.startsWith("Notiz\n\nAus dem vorigen Layout (nicht untergebracht):"));
+  for (const t of ["Stand", "12 Schulen", "Netz langsam"]) assert.ok(r.slide.notes.includes(t), t);
+  assert.equal(r.dropped.length, 2);
 });
