@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "plugins": {
+    "uds.tickets": {
+      "file": "uds.tickets.js",
+      "size": 46768,
+      "sha256": "cd2143ceb34d81854195ac1f8a60b7183db142f844191c5f562e4dca70eb66ed",
+      "version": "2026-12-11T09:33:25.819Z"
+    },
+    "uds.sheets": {
+      "file": "uds.sheets.js",
+      "size": 627523,
+      "sha256": "904c52853ec2b018303bb105084094ebd4910565c05741e704d6664334bba3d5",
+      "version": "2026-12-11T09:33:25.857Z"
+    },
+    "uds.whiteboard": {
+      "file": "uds.whiteboard.js",
+      "size": 5135463,
+      "sha256": "e67f202cfb70cceebea096281b323bc370cf19367b7c8a8c236e178ec4a1477a",
+      "version": "2026-12-11T09:33:26.022Z"
+    },
+    "uds.calendar": {
+      "file": "uds.calendar.js",
+      "size": 67586,
+      "sha256": "b37a074fc240da403382d3d14f8736283adcae70bdb9598b7aff1409b8e2c5ec",
+      "version": "2026-12-11T09:33:26.029Z"
+    }
+  },
+  "updated": "2026-12-11T09:33:26.029Z"
+}
