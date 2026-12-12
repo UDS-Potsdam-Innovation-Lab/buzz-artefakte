@@ -1,0 +1,6 @@
+{
+  "id": "uds.unread",
+  "name": "Ungelesen",
+  "apiVersion": 1,
+  "description": "Gibt deinen Agenten eine Übersicht deiner ungelesenen Aktivität (Erwähnungen, Direktnachrichten, Antworten in Threads) – ohne Nachrichtentexte. Damit kann dein Agent dir z. B. eine Mail schicken, wenn etwas lange ungelesen ist."
+}
