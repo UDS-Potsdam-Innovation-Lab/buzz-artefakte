@@ -7,7 +7,7 @@ import { bridgeConnect } from "./bridge-provider.js";
 import HUB_CSS from "collabhub-web/app.css";
 
 // CollabHub-Stil im Schatten-DOM: Variablen von :root auf :host, Schriften von Buzz übernehmen.
-// Buzz schaltet Dunkel per Klasse "dark" (nicht per Systemeinstellung): Dunkel-Blöcke werden zu :host(.dark).
+// Buzz schaltet Dunkel selbst (nicht per Systemeinstellung): Dunkel-Blöcke werden zu :host(.dark).
 function darkBlocks(css) {
   const head = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{/g;
   let out = "", last = 0, m;
@@ -33,12 +33,17 @@ const SHADOW_CSS = darkBlocks(HUB_CSS
 .hub-work { flex: 1; }
 /* Arten bringen ihr eigenes Layout mit (z. B. .db-work als Zeile mit Seitenansicht); :where lässt es gewinnen */`;
 
-// Buzz-Thema (Klasse "dark" am Dokument) auf den Schatten-Wirt übertragen, auch beim Umschalten
+// Buzz-Thema auf den Schatten-Wirt übertragen, auch beim Umschalten.
+// Ab Buzz 1.0.20: html[data-color-mode="dark"]; ältere Versionen: Klasse "dark" am html.
+export function buzzIsDark() {
+  const r = document.documentElement, m = r.dataset.colorMode;
+  return m ? m === "dark" : r.classList.contains("dark");
+}
 function followTheme(el) {
-  const sync = () => el.classList.toggle("dark", document.documentElement.classList.contains("dark"));
+  const sync = () => el.classList.toggle("dark", buzzIsDark());
   sync();
   const mo = new MutationObserver(sync);
-  mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-color-mode"] });
   return () => mo.disconnect();
 }
 
