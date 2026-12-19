@@ -155,15 +155,29 @@ export function createCollabHub({ host, getSession, base = BASE }) {
 
 // Manifest-Teil: Netz zu CollabHub und die Brücke. Node 22+ wird auch dort gesucht, wo
 // GUI-Apps auf dem Mac sie nicht im PATH haben (mise, Homebrew, nvm).
+// Buzz erlaubt je Argument höchstens 1024 Byte und höchstens 16 Argumente: die Brücke
+// geht deshalb in Stücken als Positionsargumente mit, das Skript setzt sie wieder zusammen.
+const MAX_ARG = 1000;
+function chunks(text) {
+  const out = []; let cur = "";
+  for (const ch of text) {
+    if (new TextEncoder().encode(cur + ch).length > MAX_ARG) { out.push(cur); cur = ""; }
+    cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 export function collabhubManifest(bridgeSource, base = BASE) {
-  const findNode = [
+  const parts = chunks(String(bridgeSource).replace(/^\s*\/\/.*\n/gm, "").replace(/^#!.*\n/, ""));
+  const script = [
+    `B=; i=0; while [ $i -lt ${parts.length} ]; do B="$B$1"; shift; i=$((i+1)); done`,
     'for n in "$(command -v node)" /opt/homebrew/bin/node /usr/local/bin/node $(ls -d "$HOME"/.local/share/mise/installs/node/*/bin/node "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -rV); do',
-    '  [ -x "$n" ] && [ "$("$n" -p "process.versions.node.split(\'.\')[0]" 2>/dev/null)" -ge 22 ] 2>/dev/null && exec "$n" --input-type=module -e "$BRIDGE" -- "$@";',
+    '  [ -x "$n" ] && [ "$("$n" -p "process.versions.node.split(\'.\')[0]" 2>/dev/null)" -ge 22 ] 2>/dev/null && exec "$n" --input-type=module -e "$B" -- "$@";',
     'done; echo "#close 4000 Node 22 oder neuer nicht gefunden"; exit 2',
   ].join("\n");
-  return {
-    networkOrigins: [base],
-    processes: [{ id: "collabhub-bridge", program: "bash", args: ["-c", `BRIDGE=${shellQuote(bridgeSource)}\n${findNode}`, "collabhub-bridge"] }],
-  };
+  const args = ["-c", script, "collabhub-bridge", ...parts];
+  const enc = new TextEncoder();
+  if (args.length > 16 || args.some((a) => enc.encode(a).length > 1024)) throw new Error("Brücke passt nicht in die Host-Grenzen (16 Argumente à 1024 Byte)");
+  return { networkOrigins: [base], processes: [{ id: "collabhub-bridge", program: "bash", args }] };
 }
 const shellQuote = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
