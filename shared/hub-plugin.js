@@ -1,0 +1,226 @@
+// Gemeinsamer Rahmen für Plugins auf KI-CollabHub: Anmelden (Nostr), Verbinden-Karte, Liste je Kanal,
+// CollabHub-Editor im Schatten-DOM (live über die Brücke), Vollbild, Lösen, Panel neben dem Chat,
+// und Helfer für Agent-Werkzeuge (der Agent arbeitet mit seinem eigenen Schlüssel).
+import { buzzKit } from "./buzz-kit.js";
+import { createCollabHub, ownerSigner, agentSigner, NeedsLink, STORED_IN } from "./collabhub.js";
+import { bridgeConnect } from "./bridge-provider.js";
+import HUB_CSS from "collabhub-web/app.css";
+
+// CollabHub-Stil im Schatten-DOM: Variablen von :root auf :host, Schriften von Buzz übernehmen.
+// Buzz schaltet Dunkel per Klasse "dark" (nicht per Systemeinstellung): Dunkel-Blöcke werden zu :host(.dark).
+function darkBlocks(css) {
+  const head = /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{/g;
+  let out = "", last = 0, m;
+  while ((m = head.exec(css))) {
+    let depth = 1, i = head.lastIndex;
+    for (; i < css.length && depth; i++) depth += css[i] === "{" ? 1 : css[i] === "}" ? -1 : 0;
+    const inner = css.slice(head.lastIndex, i - 1);
+    const rules = inner.replace(/([^{}]+)\{([^{}]*)\}/g, (_, sel, decl) =>
+      sel.split(",").map((x) => x.trim()).filter(Boolean).map((x) => x.startsWith(":host") ? x.replace(":host", ":host(.dark)") : ":host(.dark) " + x).join(", ") + "{" + decl + "}");
+    out += css.slice(last, m.index) + rules;
+    last = head.lastIndex = i;
+  }
+  return out + css.slice(last);
+}
+const SHADOW_CSS = darkBlocks(HUB_CSS
+  .replace(/@font-face\s*\{[^}]*\}/g, "")
+  .replace(/:root\b/g, ":host")
+  .replace(/--sans:[^;]*;/, "--sans: inherit;"))
+  + `\n:host { display: flex; flex-direction: column; min-height: 0; flex: 1; background: var(--bg); color: var(--text); font-size: 14px; color-scheme: light; }
+:host(.dark) { color-scheme: dark; }
+.hub-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.hub-work { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }`;
+
+// Buzz-Thema (Klasse "dark" am Dokument) auf den Schatten-Wirt übertragen, auch beim Umschalten
+function followTheme(el) {
+  const sync = () => el.classList.toggle("dark", document.documentElement.classList.contains("dark"));
+  sync();
+  const mo = new MutationObserver(sync);
+  mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => mo.disconnect();
+}
+
+export { STORED_IN };
+
+// o: { id, kind, title (Mehrzahl), noun, icon, intro, placeholder, mount(view), cfg?, afterMount? }
+export function hubPlugin(ctx, o) {
+  const React = ctx.react;
+  const kit = buzzKit(ctx);
+  const { h, Btn, muted } = kit;
+  const relaySnap = () => ctx.relay.snapshot();
+  const ownerHub = createCollabHub({ host: ctx.host, getSession: relaySnap });
+  const owner = () => ownerSigner(relaySnap()?.session);
+  const agentHubs = new Map();
+  const agentHub = (client) => {
+    const k = client?.pubkey ?? "?";
+    if (!agentHubs.has(k)) agentHubs.set(k, createCollabHub({ host: ctx.host, getSession: relaySnap }));
+    return agentHubs.get(k);
+  };
+  // Buzz (WKWebView) ignoriert window.open; externe Adressen öffnet nur der Link-Opener der App,
+  // und zwar bei echten <a href="https://…" target="_blank"> ohne preventDefault im Light-DOM.
+  const LINK_BASE = { display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "none", cursor: "pointer", font: "inherit", lineHeight: 1.2, whiteSpace: "nowrap" };
+  const LINK_LOOK = {
+    prominent: { padding: "8px 14px", borderRadius: "999px", background: "var(--text-standard, #111)", color: "var(--surface-standard, #fff)", fontWeight: 500 },
+    ghost: { padding: "4px 10px", borderRadius: "999px", color: "var(--text-standard, inherit)", fontWeight: 500 },
+    text: { color: "inherit", textDecoration: "underline" },
+  };
+  function ExtLink({ href, look = "text", title, children }) {
+    return h("a", { href, target: "_blank", rel: "noreferrer", title, style: { ...LINK_BASE, ...LINK_LOOK[look] } }, children);
+  }
+  function CopyLink({ url }) {
+    const [done, setDone] = React.useState(false);
+    return h(Btn, { variant: "ghost", onClick: async () => { try { await navigator.clipboard.writeText(url); setDone(true); setTimeout(() => setDone(false), 2000); } catch { /* ohne Zwischenablage */ } } }, done ? "Kopiert" : "Link kopieren");
+  }
+
+  // Hinweis, wo die Daten liegen (Jans Vorgabe: deutlich sichtbar), mit Link zu CollabHub
+  function StoredIn({ url }) {
+    return h("p", { className: "text-body-sm", style: { margin: 0, display: "flex", gap: "6px", alignItems: "center", color: "var(--text-subtle, #666)" } },
+      h("span", { "aria-hidden": true }, "☁"), STORED_IN, url ? h(ExtLink, { href: url }, "In CollabHub öffnen ↗") : null);
+  }
+
+  // Erstes Anmelden: Schlüssel einmal im Browser verbinden
+  function ConnectCard({ link, onRetry }) {
+    return h("div", { style: { padding: "var(--space-6, 24px)", display: "grid", gap: "var(--space-3, 12px)", maxWidth: "36rem" } },
+      h("h2", { style: { margin: 0, fontSize: "1.25rem", fontWeight: 600 } }, "Mit KI-CollabHub verbinden"),
+      h("p", { style: { margin: 0 } }, `${o.title} liegen jetzt in KI-CollabHub. Verbinde deinen Nostr-Schlüssel einmal mit deinem CollabHub-Konto: Der Link öffnet sich im Browser, dort bestätigst du mit einem Klick.`),
+      h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", flexWrap: "wrap" } },
+        h(ExtLink, { href: link, look: "prominent" }, "Im Browser verbinden ↗"),
+        h(Btn, { variant: "ghost", onClick: onRetry }, "Ich habe verbunden"),
+        h(CopyLink, { url: link })),
+      h("p", { className: "text-body-sm", style: muted }, "Noch kein Konto? Frag eine Person mit Admin-Rechten in KI-CollabHub nach einer Einladung."));
+  }
+
+  function useGate() {
+    const [state, setState] = React.useState({ phase: "checking" });
+    const check = React.useCallback(async () => {
+      setState({ phase: "checking" });
+      try { ownerHub.signOut(); await ownerHub.me(owner()); setState({ phase: "ok" }); }
+      catch (e) { setState(e instanceof NeedsLink ? { phase: "link", link: e.link } : { phase: "error", error: e?.message ?? String(e) }); }
+    }, []);
+    React.useEffect(() => { void check(); }, [check]);
+    return [state, check];
+  }
+
+  // Der CollabHub-Editor in einem Schatten-DOM, live über die Brücke
+  function HubView({ channel, id, onBack }) {
+    const frame = React.useRef(null);
+    const host = React.useRef(null);
+    const [status, setStatus] = React.useState("Verbindet …");
+    const [meta, setMeta] = React.useState(null);
+    const fs = kit.useFullscreen(frame, host);
+    React.useEffect(() => {
+      let conn = null, alive = true;
+      const signer = owner();
+      const unTheme = followTheme(host.current);
+      (async () => {
+        try {
+          const me = await ownerHub.me(signer);
+          const list = await ownerHub.list(signer, channel, o.kind);
+          const m = list.docs.find((d) => d.id === id);
+          if (!alive) return;
+          if (!m) { setStatus(`${o.noun} nicht gefunden oder noch kein Zugriff.`); return; }
+          setMeta(m);
+          void ownerHub.syncMembers(signer, channel).catch(() => {});
+          const root = host.current.shadowRoot ?? host.current.attachShadow({ mode: "open" });
+          root.innerHTML = `<style>${SHADOW_CSS}</style><div class="hub-tools" role="toolbar" aria-label="${o.noun}"></div><div class="hub-work"></div>`;
+          conn = bridgeConnect(ownerHub, signer, id, { name: me.name, color: "#0e7a57", id: "buzz" }, (st, why) => {
+            if (!alive) return;
+            setStatus(st === "synced" ? "Live" : st === "open" ? "Lädt …" : "Getrennt" + (why ? ": " + why : ""));
+          });
+          const view = {
+            conn, work: root.querySelector(".hub-work"), tools: root.querySelector(".hub-tools"),
+            cfg: { docId: id, base: ownerHub.base, embed: true, me: { name: me.name }, ...(o.cfg ?? {}) },
+            setQuote() {}, onPresence() {},
+          };
+          o.mount(view);
+          o.afterMount?.({ view, conn, root, meta: m, channel });
+        } catch (e) { if (alive) setStatus(e instanceof NeedsLink ? "Nicht verbunden" : "Fehler: " + (e?.message ?? e)); }
+      })();
+      return () => { alive = false; unTheme(); conn?.provider.destroy(); };
+    }, [channel, id]);
+    const name = meta?.title || o.noun;
+    return h(onBack ? kit.Panel : kit.Plain, { ref: frame, label: name, full: fs.full },
+      h(kit.Header, { title: name, icon: onBack ? o.icon : undefined, onBack: onBack && !fs.full ? onBack : undefined, backLabel: `Zurück zu ${o.title}`, status,
+        actions: h("span", { style: { display: "flex", gap: "4px" } },
+          meta ? h(ExtLink, { href: meta.url, look: "ghost", title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
+          fs.button) }),
+      h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)" } }, h(StoredIn, { url: meta?.url })),
+      h("div", { ref: host, style: { position: "relative", flex: 1, minHeight: fs.full ? 0 : "360px", display: "flex", flexDirection: "column" } }));
+  }
+
+  // Vorschau aus CollabHub (gleiches Bild wie dort), geladen über den Host, weil das Bild den Schlüssel braucht
+  const thumbs = new Map();
+  function HubThumb({ id, v }) {
+    const key = id + ":" + v;
+    const [src, setSrc] = React.useState(thumbs.get(key) ?? null);
+    React.useEffect(() => {
+      if (thumbs.has(key)) return;
+      let alive = true;
+      ownerHub.thumb(owner(), id).then((u) => { if (u) thumbs.set(key, u); if (alive) setSrc(u); }, () => {});
+      return () => { alive = false; };
+    }, [key]);
+    return src ? h("img", { src, alt: "", style: { width: "100%", height: "100%", objectFit: "cover", display: "block" } }) : null;
+  }
+  const List = kit.ArtifactPage({
+    title: o.title,
+    plural: o.title,
+    icon: o.icon,
+    intro: o.intro,
+    noun: o.noun,
+    placeholder: o.placeholder,
+    thumb: (d) => h(HubThumb, { id: d.id, v: d.updatedAt }),
+    async list(ids) {
+      const want = new Set(ids);
+      const r = await ownerHub.list(owner(), undefined, o.kind);
+      return r.docs.filter((d) => want.has(d.channel)).map((d) => ({ id: d.id, title: d.title, channel: d.channel, updatedAt: Math.floor(Date.parse(d.updated) / 1000) }));
+    },
+    async create(channel, title) {
+      const d = await ownerHub.create(owner(), channel, o.kind, title);
+      void ownerHub.syncMembers(owner(), channel).catch(() => {});
+      return { id: d.id, channel, title: d.title };
+    },
+    Open: HubView,
+  });
+  function Page(props) {
+    const [gate, retry] = useGate();
+    if (gate.phase === "link") return h(kit.Panel, { label: o.title }, h(kit.Header, { title: o.title, icon: o.icon }), h(ConnectCard, { link: gate.link, onRetry: retry }));
+    if (gate.phase === "error") return h(kit.Panel, { label: o.title }, h(kit.Header, { title: o.title, icon: o.icon }),
+      h("div", { style: { padding: "var(--space-6, 24px)" } }, h("p", null, "KI-CollabHub ist gerade nicht erreichbar: " + gate.error), h(Btn, { onClick: retry }, "Erneut versuchen")));
+    if (gate.phase === "checking") return h(kit.Panel, { label: o.title }, h(kit.Header, { title: o.title, icon: o.icon, status: "Verbindet mit KI-CollabHub …" }));
+    return h(List, props);
+  }
+  ctx.pages.register({ id: "main", title: o.title, primary: true, layout: "workspace", placement: "dock", icon: o.icon, component: Page });
+
+  const TARGET = new RegExp(`^collabhub-${o.kind}:([0-9a-f-]{8,64})\\/([0-9a-f]+)$`);
+  const targetOf = (channel, id) => `collabhub-${o.kind}:${channel}/${id}`;
+  ctx.panels.register({
+    id: o.kind, title: o.noun, inline: false, keepOpen: true,
+    matches: (target) => typeof target === "string" && TARGET.test(target),
+    component: ({ target }) => { const [, channel, id] = TARGET.exec(target); return h(HubView, { channel, id }); },
+  });
+
+  // ---------- Agent-Werkzeuge: der Agent arbeitet als er selbst (eigener Nostr-Schlüssel) ----------
+  const need = (args, k) => { const v = args?.[k]; if (typeof v !== "string" || !v.trim()) throw new Error(`${k} fehlt`); return v.trim(); };
+  const chan = (args, context) => {
+    const c = (typeof args?.channel === "string" && args.channel.trim()) || context?.channel;
+    if (!c) throw new Error("Kein Kanal: channel angeben oder in einer Unterhaltung aufrufen.");
+    return c;
+  };
+  const asAgent = async (client, context, args, f) => {
+    const channel = chan(args, context);
+    const hub = agentHub(client);
+    try { return await f(hub, agentSigner(client, channel), channel); }
+    catch (e) {
+      if (e instanceof NeedsLink) throw new Error(`Dein Nostr-Schlüssel ist noch nicht mit KI-CollabHub verbunden. Bitte deine Person, diesen Link zu öffnen und dich als ihren Agenten zu bestätigen: ${e.link}`);
+      throw e;
+    }
+  };
+  const reply = (v) => JSON.stringify(v, null, 2);
+
+  const open = (context, args, id) => {
+    if (!context?.channel) throw new Error(`Keine Unterhaltung, neben der ${o.noun} aufgehen kann`);
+    const opened = ctx.panels.requestOpen({ target: targetOf(chan(args, context), id), channelId: context.channel, ...(context.root ? { rootId: context.root } : {}) });
+    return opened ? "Neben der Unterhaltung geöffnet." : "Nicht geöffnet: Der Besitzer sieht diese Unterhaltung gerade nicht in der Desktop-App.";
+  };
+  return { kit, h, ownerHub, owner, agentHub, asAgent, need, chan, reply, targetOf, open, HubView };
+}
