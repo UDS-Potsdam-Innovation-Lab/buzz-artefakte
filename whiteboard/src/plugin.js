@@ -31,7 +31,8 @@ export function apply(ctx) {
     ? h(ui.Input, p)
     : h("input", { value: p.value, placeholder: p.placeholder, onChange: (e) => p.onValueChange?.(e.target.value), "aria-label": p["aria-label"] });
   const FieldBox = ({ label, children }) => ui?.Field ? h(ui.Field, { label }, children) : h("label", { style: { display: "grid", gap: "4px" } }, label, children);
-  const isDark = () => document.documentElement.classList.contains("dark") || matchMedia("(prefers-color-scheme: dark)").matches;
+  // Buzz-Thema: ab 1.0.20 html[data-color-mode], davor Klasse "dark" am html (nicht die Systemeinstellung)
+  const isDark = () => { const r = document.documentElement, m = r.dataset.colorMode; return m ? m === "dark" : r.classList.contains("dark"); };
 
   // Bilder: Excalidraw-Dateien landen im Medienspeicher der Community
   // (derselbe Upload wie Chat-Anhänge); die Szene speichert nur Verweise.
@@ -143,6 +144,8 @@ export function apply(ctx) {
         } catch { /* nächster Versuch */ }
       }
 
+      const themeObs = new MutationObserver(() => handle?.setDark?.(isDark()));
+      themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-color-mode"] });
       (async () => {
         try {
           const current = await store.get(channel, id, ac.signal);
@@ -181,6 +184,7 @@ export function apply(ctx) {
           })().catch(() => {});
         }
         ac.abort();
+        themeObs.disconnect();
         handle?.destroy();
       };
     }, [channel, id]);

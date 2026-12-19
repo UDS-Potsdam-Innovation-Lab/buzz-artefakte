@@ -30,6 +30,7 @@ export function mount(container, { scene, dark, onChange, loadFiles }) {
   let lastSig = "";
   const loaded = new Set();
   const known = new Set(Object.keys(scene?.files ?? {}));
+  let setTheme = null;
   async function load(refs) {
     const missing = Object.entries(refs ?? {}).filter(([id]) => !loaded.has(id));
     if (!missing.length || !loadFiles) return;
@@ -40,12 +41,14 @@ export function mount(container, { scene, dark, onChange, loadFiles }) {
   const sig = (elements) => elements.reduce((s, e) => s + e.id + ":" + e.version + ",", "");
 
   function Board() {
+    const [isDark, setDark] = React.useState(dark);
+    setTheme = setDark;
     return (
       <div style={{ position: "absolute", inset: 0 }}>
         <Excalidraw
           excalidrawAPI={(a) => { api = a; void load(scene?.files); }}
           initialData={{ elements: restoreElements(scene?.elements ?? [], null), appState: { ...(scene?.appState ?? {}), collaborators: new Map() }, scrollToContent: true }}
-          theme={dark ? "dark" : "light"}
+          theme={isDark ? "dark" : "light"}
           langCode="de-DE"
           UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: { saveFileToDisk: true } } }}
           onChange={(elements, appState, files) => {
@@ -74,6 +77,8 @@ export function mount(container, { scene, dark, onChange, loadFiles }) {
       Object.keys(next?.files ?? {}).forEach((id) => known.add(id));
       void load(next?.files);
     },
+    // Buzz-Thema umgeschaltet
+    setDark(d) { setTheme?.(!!d); },
     destroy() {
       root.unmount();
       removeStyle();

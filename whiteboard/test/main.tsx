@@ -5,7 +5,8 @@ import { pluginUi } from "../src/features/plugin-ui/service";
 
 const params = new URLSearchParams(location.search);
 delete (window as any).showOpenFilePicker;
-if (params.get("dark") === "1") document.documentElement.classList.add("dark");
+// wie Buzz ab 1.0.20: data-color-mode am html (keine Klasse "dark")
+document.documentElement.dataset.colorMode = params.get("dark") === "1" ? "dark" : "light";
 const VIEWER = "a".repeat(64), RELAY = "b".repeat(64);
 const CH = [["11111111-1111-4111-8111-111111111111", "infra"], ["22222222-2222-4222-8222-222222222222", "allgemein"], ["33333333-3333-4333-8333-333333333333", "whiteboards-test"]];
 const events: any[] = [];
