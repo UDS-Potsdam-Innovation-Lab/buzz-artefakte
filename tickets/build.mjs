@@ -1,16 +1,8 @@
-import { build } from "esbuild";
-const result = await build({
-  entryPoints: ["src/plugin.js"],
-  bundle: true,
-  format: "esm",
-  outfile: "dist/plugin.js",
-  loader: { ".css": "text" },
-  minify: true,
-  define: { "process.env.NODE_ENV": '"production"' },
-  logLevel: "warning",
-  legalComments: "none",
-  metafile: true,
+// Baut uds.tickets (Ticket-Boards auf KI-CollabHub): COLLABHUB_SRC=/pfad/zu/collabhub node build.mjs
+import path from "node:path";
+import { buildHubPlugin } from "../shared/build-hub.mjs";
+await buildHubPlugin(path.dirname(new URL(import.meta.url).pathname), {
+  id: "uds.tickets",
+  name: "Tickets",
+  description: "Ticket-Boards (Kanban) für Kanäle, gespeichert in KI-CollabHub und live gemeinsam bearbeitet, auch von Agents.",
 });
-const bytes = Object.values(result.metafile.outputs)[0].bytes;
-console.log(`dist/plugin.js: ${(bytes / 1048576).toFixed(2)} MiB (Limit 8 MiB)`);
-if (bytes > 8 * 1024 * 1024) process.exit(1);

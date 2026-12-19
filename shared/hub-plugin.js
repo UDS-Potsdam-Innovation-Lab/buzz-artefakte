@@ -29,7 +29,9 @@ const SHADOW_CSS = darkBlocks(HUB_CSS
   + `\n:host { display: flex; flex-direction: column; min-height: 0; flex: 1; background: var(--bg); color: var(--text); font-size: 14px; color-scheme: light; }
 :host(.dark) { color-scheme: dark; }
 .hub-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.hub-work { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }`;
+:where(.hub-work) { position: relative; min-height: 0; display: flex; overflow: hidden; }
+.hub-work { flex: 1; }
+/* Arten bringen ihr eigenes Layout mit (z. B. .db-work als Zeile mit Seitenansicht); :where lässt es gewinnen */`;
 
 // Buzz-Thema (Klasse "dark" am Dokument) auf den Schatten-Wirt übertragen, auch beim Umschalten
 function followTheme(el) {
@@ -42,7 +44,7 @@ function followTheme(el) {
 
 export { STORED_IN };
 
-// o: { id, kind, title (Mehrzahl), noun, icon, intro, placeholder, mount(view), cfg?, afterMount? }
+// o: { kind, title (Mehrzahl), noun, icon, intro, placeholder, mount(view), cfg?, view?, afterMount?, filter?(doc) }
 export function hubPlugin(ctx, o) {
   const React = ctx.react;
   const kit = buzzKit(ctx);
@@ -131,10 +133,12 @@ export function hubPlugin(ctx, o) {
             conn, work: root.querySelector(".hub-work"), tools: root.querySelector(".hub-tools"),
             cfg: { docId: id, base: ownerHub.base, embed: true, me: { name: me.name }, ...(o.cfg ?? {}) },
             setQuote() {}, onPresence() {},
+            // wie core.js in CollabHub: Ansicht nach dem Einhängen setzen (o.view, z. B. "board")
+            initView() { if (o.view) view.onView?.(o.view); },
           };
           o.mount(view);
           o.afterMount?.({ view, conn, root, meta: m, channel });
-        } catch (e) { if (alive) setStatus(e instanceof NeedsLink ? "Nicht verbunden" : "Fehler: " + (e?.message ?? e)); }
+        } catch (e) { if (!(e instanceof NeedsLink)) console.error(o.noun + ":", e); if (alive) setStatus(e instanceof NeedsLink ? "Nicht verbunden" : "Fehler: " + (e?.message ?? e)); }
       })();
       return () => { alive = false; unTheme(); conn?.provider.destroy(); };
     }, [channel, id]);
@@ -172,7 +176,7 @@ export function hubPlugin(ctx, o) {
     async list(ids) {
       const want = new Set(ids);
       const r = await ownerHub.list(owner(), undefined, o.kind);
-      return r.docs.filter((d) => want.has(d.channel)).map((d) => ({ id: d.id, title: d.title, channel: d.channel, updatedAt: Math.floor(Date.parse(d.updated) / 1000) }));
+      return r.docs.filter((d) => want.has(d.channel) && (!o.filter || o.filter(d))).map((d) => ({ id: d.id, title: d.title, channel: d.channel, updatedAt: Math.floor(Date.parse(d.updated) / 1000) }));
     },
     async create(channel, title) {
       const d = await ownerHub.create(owner(), channel, o.kind, title);

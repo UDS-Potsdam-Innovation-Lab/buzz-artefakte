@@ -53,7 +53,7 @@ const ctx: any = {
   agents: { addTool(t: any) { ((window as any).__tools ??= {})[t.name] = t; }, addInstructions() {}, relay: () => null },
   relay: { snapshot: () => ({ session, origin: "https://udslab.communities.buzz.xyz" }) },
 };
-const mod = await import(/* @vite-ignore */ "/@fs" + import.meta.env.VITE_ARTEFAKTE_DIR + "/sheets/dist/plugin.js");
+const mod = await import(/* @vite-ignore */ "/@fs" + import.meta.env.VITE_ARTEFAKTE_DIR + "/" + (new URLSearchParams(location.search).get("plugin") || "sheets") + "/dist/plugin.js");
 mod.apply(ctx);
 createRoot(document.getElementById("root")!).render(
   React.createElement("div", { style: { height: "100%", background: "var(--surface-base)", color: "var(--text-primary)", overflow: "auto", display: "flex", flexDirection: "column" } }, React.createElement(Page)));

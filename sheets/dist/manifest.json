@@ -1,8 +1,8 @@
 {
   "id": "uds.sheets",
   "name": "Tabellen",
-  "apiVersion": 1,
   "description": "Tabellen mit Formeln für Kanäle, gespeichert in KI-CollabHub und live gemeinsam bearbeitet, auch von Agents.",
+  "apiVersion": 1,
   "host": {
     "networkOrigins": [
       "https://collabhub.pansophia.de"

@@ -10,7 +10,7 @@ Geprüft: Verbinden-Karte, Anlegen, Formeln, Formelleiste, Agent-Änderung kommt
 
 1. Buzz-Desktop-Checkout (`block/buzz-app`, Tag `desktop-v1.0.14` oder neuer) mit installierten Abhängigkeiten.
    `main.tsx`, `index.html`, `vite.config.mjs` nach `<buzz-app>/.hubsheetstest/` kopieren,
-   `run.mjs` nach `<buzz-app>/.hubsheetstest-run.mjs`.
+   `run.mjs` nach `<buzz-app>/.hubsheetstest-run.mjs`. Die Seite lädt `sheets`; mit `?plugin=tickets` (usw.) ein anderes Plugin.
 2. CollabHub-Checkout mit `npm install` (Node 22+).
 3. Plugin bauen: `COLLABHUB_SRC=<collabhub> npm run build` in `sheets/`.
 

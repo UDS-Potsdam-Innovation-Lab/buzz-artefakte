@@ -2,8 +2,13 @@
   "name": "uds-tickets",
   "private": true,
   "version": "0.1.0",
-  "scripts": { "build": "node build.mjs" },
+  "scripts": {
+    "build": "node build.mjs"
+  },
   "dependencies": {
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "yjs": "^13.6.33",
+    "y-protocols": "^1.0.7",
+    "lib0": "^0.2.121"
   }
 }
