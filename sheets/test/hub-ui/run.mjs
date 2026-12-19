@@ -14,7 +14,7 @@ await p.goto(`http://localhost:5194/?${dark ? "dark=1" : ""}`);
 await p.getByText(/Mit KI-CollabHub verbinden|Noch keine Tabellen|Budget /).first().waitFor({ timeout: 30000 });
 if (await p.getByText("Mit KI-CollabHub verbinden").isVisible()) {
   await p.screenshot({ path: out + "1-verbinden.png" });
-  await p.getByRole("button", { name: "Im Browser verbinden" }).click();
+  await p.getByRole("link", { name: /Im Browser verbinden/ }).click();
   const link = await p.evaluate(() => window.__opened.at(-1));
   R.link = /\/nostr\/verbinden\?r=/.test(link);
   R.confirm = await p.evaluate((l) => window.__shim("/confirm", { link: l }), link);
@@ -63,7 +63,7 @@ R.menuOpen = await menuItem.isVisible().catch(() => false);
 if (R.menuOpen) { await menuItem.click(); await p.waitForTimeout(400); R.afterInsert = await p.locator('td[data-k="A4"]').textContent(); }
 await p.screenshot({ path: out + "5-menue.png" });
 // 6. Lösen (eigenes Fenster) und Vollbild
-await p.getByRole("button", { name: /Lösen/ }).click();
+await p.getByRole("link", { name: /Lösen/ }).click();
 R.detach = await p.evaluate(() => window.__opened.at(-1));
 const fsBtn = p.getByRole("button", { name: /Vollbild/ }).first();
 if (await fsBtn.isVisible().catch(() => false)) { await fsBtn.click(); await p.waitForTimeout(400); await p.screenshot({ path: out + "6-vollbild.png" }); R.fullscreenExit = await p.getByRole("button", { name: /Vollbild beenden/ }).click().then(() => true, () => false); await p.waitForTimeout(300); }

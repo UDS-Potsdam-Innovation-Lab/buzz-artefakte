@@ -60,12 +60,26 @@ export function apply(ctx) {
     if (!agentHubs.has(k)) agentHubs.set(k, createCollabHub({ host: ctx.host, getSession: relaySnap }));
     return agentHubs.get(k);
   };
-  const openExternal = (url) => { try { window.open(url, "_blank", "noopener"); } catch { /* Buzz öffnet Links selbst */ } };
+  // Buzz (WKWebView) ignoriert window.open; externe Adressen öffnet nur der Link-Opener der App,
+  // und zwar bei echten <a href="https://…" target="_blank"> ohne preventDefault im Light-DOM.
+  const LINK_BASE = { display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "none", cursor: "pointer", font: "inherit", lineHeight: 1.2, whiteSpace: "nowrap" };
+  const LINK_LOOK = {
+    prominent: { padding: "8px 14px", borderRadius: "999px", background: "var(--text-standard, #111)", color: "var(--surface-standard, #fff)", fontWeight: 500 },
+    ghost: { padding: "4px 10px", borderRadius: "999px", color: "var(--text-standard, inherit)", fontWeight: 500 },
+    text: { color: "inherit", textDecoration: "underline" },
+  };
+  function ExtLink({ href, look = "text", title, children }) {
+    return h("a", { href, target: "_blank", rel: "noreferrer", title, style: { ...LINK_BASE, ...LINK_LOOK[look] } }, children);
+  }
+  function CopyLink({ url }) {
+    const [done, setDone] = React.useState(false);
+    return h(Btn, { variant: "ghost", onClick: async () => { try { await navigator.clipboard.writeText(url); setDone(true); setTimeout(() => setDone(false), 2000); } catch { /* ohne Zwischenablage */ } } }, done ? "Kopiert" : "Link kopieren");
+  }
 
   // Hinweis, wo die Daten liegen (Jans Vorgabe: deutlich sichtbar), mit Link zu CollabHub
   function StoredIn({ url }) {
     return h("p", { className: "text-body-sm", style: { margin: 0, display: "flex", gap: "6px", alignItems: "center", color: "var(--text-subtle, #666)" } },
-      h("span", { "aria-hidden": true }, "☁"), STORED_IN, url ? h("a", { href: url, target: "_blank", rel: "noreferrer", onClick: (e) => { e.preventDefault(); openExternal(url); } }, "In CollabHub öffnen ↗") : null);
+      h("span", { "aria-hidden": true }, "☁"), STORED_IN, url ? h(ExtLink, { href: url }, "In CollabHub öffnen ↗") : null);
   }
 
   // Erstes Anmelden: Schlüssel einmal im Browser verbinden
@@ -74,8 +88,9 @@ export function apply(ctx) {
       h("h2", { style: { margin: 0, fontSize: "1.25rem", fontWeight: 600 } }, "Mit KI-CollabHub verbinden"),
       h("p", { style: { margin: 0 } }, "Tabellen liegen jetzt in KI-CollabHub. Verbinde deinen Nostr-Schlüssel einmal mit deinem CollabHub-Konto: Der Link öffnet sich im Browser, dort bestätigst du mit einem Klick."),
       h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", flexWrap: "wrap" } },
-        h(Btn, { variant: "prominent", onClick: () => openExternal(link) }, "Im Browser verbinden"),
-        h(Btn, { variant: "ghost", onClick: onRetry }, "Ich habe verbunden")),
+        h(ExtLink, { href: link, look: "prominent" }, "Im Browser verbinden ↗"),
+        h(Btn, { variant: "ghost", onClick: onRetry }, "Ich habe verbunden"),
+        h(CopyLink, { url: link })),
       h("p", { className: "text-body-sm", style: muted }, "Noch kein Konto? Frag eine Person mit Admin-Rechten in KI-CollabHub nach einer Einladung."));
   }
 
@@ -129,7 +144,7 @@ export function apply(ctx) {
     return h(onBack ? kit.Panel : kit.Plain, { ref: frame, label: name, full: fs.full },
       h(kit.Header, { title: name, icon: onBack ? ICON : undefined, onBack: onBack && !fs.full ? onBack : undefined, backLabel: "Zurück zu Tabellen", status,
         actions: h("span", { style: { display: "flex", gap: "4px" } },
-          meta ? h(Btn, { variant: "ghost", size: "sm", onClick: () => openExternal(meta.url), title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
+          meta ? h(ExtLink, { href: meta.url, look: "ghost", title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
           fs.button) }),
       h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)" } }, h(StoredIn, { url: meta?.url })),
       h("div", { ref: host, style: { position: "relative", flex: 1, minHeight: fs.full ? 0 : "360px", display: "flex", flexDirection: "column" } }));

@@ -34,7 +34,15 @@ const host = {
   },
 };
 (window as any).__opened = [];
-window.open = ((u: string) => { (window as any).__opened.push(u); return null; }) as any;
+// Wie Buzz: window.open tut nichts (WKWebView), externe Links öffnet nur der Link-Opener
+// bei echten <a target="_blank"> ohne preventDefault (Klick blubbert bis window).
+window.open = ((u: string) => { console.error("window.open benutzt: " + u); return null; }) as any;
+window.addEventListener("click", (e) => {
+  if (e.defaultPrevented) return;
+  const a = (e.target as Element)?.closest?.("a[href]") as HTMLAnchorElement | null;
+  if (!a || a.target !== "_blank" || !/^https?:/.test(a.href)) return;
+  e.preventDefault(); (window as any).__opened.push(a.href);
+});
 (window as any).__shim = post;
 let Page: any = null;
 const ctx: any = {
