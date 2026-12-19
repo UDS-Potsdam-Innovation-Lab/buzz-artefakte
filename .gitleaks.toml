@@ -1,0 +1,9 @@
+# gitleaks: Standardregeln plus eine Ausnahme.
+# whiteboard/dist/plugin.js enthält Excalidraws öffentliche Firebase-Konfiguration von excalidraw.com
+# (kein Geheimnis von uns, im Plugin ungenutzt; siehe README „Hinweis“). Nur genau dieser Wert ist ausgenommen.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Öffentliche Firebase-Konfiguration aus @excalidraw/excalidraw"
+regexes = ['''AIzaSyAd15pYlMci_xIp9ko6wkEsDzAAA0Dn0RU''']

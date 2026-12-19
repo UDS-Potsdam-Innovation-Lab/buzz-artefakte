@@ -85,6 +85,8 @@ export function createCollabHub({ host, getSession, base = BASE }) {
     get signedIn() { return !!token; },
     signOut() { token = null; },
     login: (signer) => { token = null; return ensure(signer); },
+    // Beliebiger Aufruf mit Anmeldung (JSON hin und zurück), z. B. Bild-Upload als Base64
+    api: (signer, path, opts) => api(signer, path, opts),
     me: (signer) => api(signer, "/api/buzz/me"),
     // ohne channel: alle Kanäle dieser Community (jedes Dokument mit channel)
     list(signer, channel, kind) {

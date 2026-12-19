@@ -49,7 +49,7 @@ function followTheme(el) {
 
 export { STORED_IN };
 
-// o: { kind, title (Mehrzahl), noun, icon, intro, placeholder, mount(view), cfg?, view?, afterMount?, filter?(doc) }
+// o: { kind, title (Mehrzahl), noun, icon, intro, placeholder, mount(view), cfg? (Objekt oder ({ id, signer }) => Objekt), view?, afterMount?, filter?(doc) }
 export function hubPlugin(ctx, o) {
   const React = ctx.react;
   const kit = buzzKit(ctx);
@@ -136,7 +136,7 @@ export function hubPlugin(ctx, o) {
           });
           const view = {
             conn, work: root.querySelector(".hub-work"), tools: root.querySelector(".hub-tools"),
-            cfg: { docId: id, base: ownerHub.base, embed: true, me: { name: me.name }, ...(o.cfg ?? {}) },
+            cfg: { docId: id, base: ownerHub.base, embed: true, me: { name: me.name }, ...((typeof o.cfg === "function" ? o.cfg({ id, signer }) : o.cfg) ?? {}) },
             setQuote() {}, onPresence() {},
             // wie core.js in CollabHub: Ansicht nach dem Einhängen setzen (o.view, z. B. "board")
             initView() { if (o.view) view.onView?.(o.view); },

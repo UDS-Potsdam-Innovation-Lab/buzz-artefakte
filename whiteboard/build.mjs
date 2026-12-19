@@ -1,26 +1,14 @@
-import { build } from "esbuild";
+// Baut uds.whiteboard (Whiteboards auf KI-CollabHub): COLLABHUB_SRC=/pfad/zu/collabhub node build.mjs
+// Excalidraw kommt mit ins Plugin; der Mermaid-Import bleibt draußen (Größenlimit 8 MiB).
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-const stub = fileURLToPath(new URL("./stubs/mermaid-to-excalidraw.js", import.meta.url));
-const result = await build({
-  entryPoints: ["src/plugin.js"],
-  bundle: true,
-  format: "esm",
-  outfile: "dist/plugin.js",
-  loader: { ".css": "text", ".jsx": "jsx" },
-  jsx: "automatic",
-  minify: true,
+import { buildHubPlugin } from "../shared/build-hub.mjs";
+const here = path.dirname(fileURLToPath(import.meta.url));
+await buildHubPlugin(here, {
+  id: "uds.whiteboard",
+  name: "Whiteboards",
+  description: "Excalidraw-Whiteboards für Kanäle, gespeichert in KI-CollabHub und live gemeinsam bearbeitet, auch von Agents.",
+}, {
+  stubs: { "@excalidraw/mermaid-to-excalidraw": path.join(here, "stubs/mermaid-to-excalidraw.js") },
   conditions: ["production"],
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env": "{}" },
-  logLevel: "warning",
-  legalComments: "none",
-  metafile: true,
-  plugins: [{
-    name: "stubs",
-    setup(b) {
-      b.onResolve({ filter: /^@excalidraw\/mermaid-to-excalidraw$/ }, () => ({ path: stub }));
-    },
-  }],
 });
-const bytes = Object.values(result.metafile.outputs)[0].bytes;
-console.log(`dist/plugin.js: ${(bytes / 1048576).toFixed(2)} MiB (Limit 8 MiB)`);
-if (bytes > 8 * 1024 * 1024) process.exit(1);
