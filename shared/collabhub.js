@@ -8,7 +8,7 @@
 export const BASE = "https://collabhub.pansophia.de";
 export const STORED_IN = "Gespeichert in KI-CollabHub";
 const ARTIFACT_KIND = 45010;
-const LOGIN_TAG = "collabhub-login";
+const LOGIN_TAG = "collabhub.login";
 
 const relayOf = (origin) => {
   const u = new URL(String(origin || ""));
@@ -55,7 +55,8 @@ export function createCollabHub({ host, getSession, base = BASE }) {
       kind: ARTIFACT_KIND,
       created_at: Math.floor(Date.now() / 1000),
       content: JSON.stringify({ challenge: ch.challenge, origin: ch.origin }),
-      tags: [["d", crypto.randomUUID()], ["type", LOGIN_TAG]],
+      // NIP-AR-Umschlag: Buzz-Communities lehnen 45010 ohne ar, d, h, type (mit Punkt), title, op ab.
+      tags: [["ar", "1"], ["d", crypto.randomUUID()], ["type", LOGIN_TAG], ["title", "KI-CollabHub-Anmeldung"], ["op", "create"]],
     });
     const r = await request("/api/nostr/login", { method: "POST", body: { event: ev, secret: ch.secret }, auth: false });
     if (r.status === 403 && r.json?.link) throw new NeedsLink(r.json.link);
