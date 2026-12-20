@@ -108,9 +108,13 @@ export function createCollabHub({ host, getSession, base = BASE }) {
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
       let r = await call();
       if (r.status === 401) { token = null; await ensure(signer); r = await call(); }
-      const line = r.body.split("\n").find((l) => l.startsWith("data: ")) ?? r.body;
-      const msg = JSON.parse(line.replace(/^data: /, ""));
-      if (msg.error) throw new Error(msg.error.message);
+      // 401/403 kommen als OAuth-Fehler ({error, error_description}), nicht als JSON-RPC.
+      if (r.status === 401 || r.status === 403) throw new Error("KI-CollabHub nimmt den Zugang für Werkzeuge nicht an. Wahrscheinlich ist dieser Nostr-Schlüssel als Person statt als Agent verbunden: unter /agenten trennen und neu als Agent verbinden.");
+      const body = String(r.body ?? "");
+      const line = body.split("\n").find((l) => l.startsWith("data: ")) ?? body;
+      let msg;
+      try { msg = JSON.parse(line.replace(/^data: /, "")); } catch { throw new Error(`KI-CollabHub antwortet unerwartet (${r.status}).`); }
+      if (msg.error) throw new Error(msg.error.message || msg.error_description || String(msg.error) || `KI-CollabHub-Fehler (${r.status})`);
       const text = msg.result?.content?.map((c) => c.text ?? "").join("\n") ?? "";
       if (msg.result?.isError) throw new Error(text || "Werkzeug fehlgeschlagen");
       return text;
