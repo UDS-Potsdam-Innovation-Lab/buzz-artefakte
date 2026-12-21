@@ -136,7 +136,7 @@ export function hubPlugin(ctx, o) {
           });
           const view = {
             conn, work: root.querySelector(".hub-work"), tools: root.querySelector(".hub-tools"),
-            cfg: { docId: id, base: ownerHub.base, embed: true, me: { name: me.name }, ...((typeof o.cfg === "function" ? o.cfg({ id, signer }) : o.cfg) ?? {}) },
+            cfg: { docId: id, title: m.title, base: ownerHub.base, embed: true, me: { name: me.name }, ...((typeof o.cfg === "function" ? o.cfg({ id, signer }) : o.cfg) ?? {}) },
             setQuote() {}, onPresence() {},
             // wie core.js in CollabHub: Ansicht nach dem Einhängen setzen (o.view, z. B. "board")
             initView() { if (o.view) view.onView?.(o.view); },

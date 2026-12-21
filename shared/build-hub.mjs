@@ -7,7 +7,8 @@ import { execFileSync } from "node:child_process";
 import { collabhubManifest } from "./collabhub.js";
 
 // here: Ordner des Plugins (mit src/, dist/, node_modules/); meta: {id, name, description}
-// opts.stubs: { Paketname: Ersatzdatei } (z. B. große, ungenutzte Teile weglassen); opts.conditions: Export-Bedingungen
+// opts.stubs: { Paketname: Ersatzdatei } (z. B. große, ungenutzte Teile weglassen); opts.conditions: Export-Bedingungen;
+// opts.plugins / opts.loader / opts.define: zusätzliche esbuild-Einstellungen (z. B. Presentons Shims für die Präsentation)
 export async function buildHubPlugin(here, meta, opts = {}) {
 const SRC = path.resolve(process.env.COLLABHUB_SRC || path.join(here, "../../collabhub"));
 if (!fs.existsSync(path.join(SRC, "web/kinds"))) { console.error(`CollabHub-Checkout fehlt: ${SRC} (COLLABHUB_SRC setzen)`); process.exit(1); }
@@ -20,15 +21,15 @@ const result = await build({
   bundle: true,
   format: "esm",
   outfile: path.join(here, "dist/plugin.js"),
-  loader: { ".css": "text", ".jsx": "jsx" },
+  loader: { ".css": "text", ".jsx": "jsx", ...(opts.loader ?? {}) },
   jsx: "automatic",
   ...(opts.conditions ? { conditions: opts.conditions } : {}),
   minify: true,
-  define: { "process.env.NODE_ENV": '"production"', "import.meta.env": "{}" },
-  plugins: Object.keys(opts.stubs ?? {}).length ? [{
+  define: { "process.env.NODE_ENV": '"production"', "import.meta.env": "{}", ...(opts.define ?? {}) },
+  plugins: [...(Object.keys(opts.stubs ?? {}).length ? [{
     name: "stubs",
     setup(b) { for (const [pkg, file] of Object.entries(opts.stubs)) b.onResolve({ filter: new RegExp(`^${pkg.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}$`) }, () => ({ path: file })); },
-  }] : [],
+  }] : []), ...(opts.plugins ?? [])],
   // Eine einzige Yjs-Kopie für Editor und Brücke, sonst erkennt Yjs die Typen nicht
   alias: { "collabhub-web": path.join(SRC, "web"), yjs: mine("yjs"), lib0: mine("lib0"), "y-protocols": mine("y-protocols") },
   nodePaths: [path.join(here, "node_modules"), path.join(SRC, "node_modules")],

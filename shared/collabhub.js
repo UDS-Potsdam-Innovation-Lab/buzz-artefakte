@@ -119,7 +119,7 @@ export function createCollabHub({ host, getSession, base = BASE }) {
       if (msg.result?.isError) throw new Error(text || "Werkzeug fehlgeschlagen");
       return text;
     },
-    create: (signer, channel, kind, title) => api(signer, "/api/buzz/docs", { method: "POST", body: { ...channelOf(channel), kind, title } }),
+    create: (signer, channel, kind, title, extra = {}) => api(signer, "/api/buzz/docs", { method: "POST", body: { ...extra, ...channelOf(channel), kind, title } }),
     // Kanalmitglieder aus der relay-signierten Liste (39002) lesen und an CollabHub geben.
     async syncMembers(signer, channel) {
       const s = getSession()?.session;
