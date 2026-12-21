@@ -58,6 +58,23 @@ assert.equal((await call('tickets_list', { status: ['done'] })).tickets.length, 
 assert.equal((await call('tickets_list', { assignee: 'me' })).tickets.length, 1)
 await call('tickets_update', { id: a.id, status: 'cancelled' })
 assert.equal((await call('tickets_list', {})).tickets.length, 1, 'abgebrochene ausgeblendet')
+// Verknüpfte Assets (IDs oder Links), ersetzen und leeren
+const sheet = await web.create('sheet', 'Budget Release')
+const slides = await web.create('slides', 'Release-Folien')
+const withAssets = await call('tickets_create', { title: 'Ankündigung', assets: [sheet, `${PROD}/d/${slides}`] })
+let t = (await call('tickets_list', {})).tickets.find(x => x.id === withAssets.id)
+assert.deepEqual(t.assets, [sheet, slides], 'assets beim Anlegen')
+t = await call('tickets_update', { id: withAssets.short_id, assets: [slides] })
+assert.deepEqual(t.assets, [slides], 'assets ersetzt')
+t = await call('tickets_update', { id: withAssets.short_id, assets: [] })
+assert.equal(t.assets, undefined, 'assets geleert')
+await assert.rejects(tools.tickets_update.call(client, context, { id: withAssets.short_id, assets: ['ffffffffffffffff'] }), /nicht gefunden oder kein Zugriff/)
+// Hilfsfunktion: Link im Light-DOM öffnen
+const clicked = []
+const fakeDoc = { body: { append (a) { a.parent = 1 } }, createElement: () => ({ style: {}, click () { clicked.push(this.href + ' ' + this.target) }, remove () {} }) }
+assert.equal(mod.openExternal('javascript:alert(1)', fakeDoc), false)
+assert.equal(mod.openExternal(`${PROD}/d/${sheet}`, fakeDoc), true)
+assert.deepEqual(clicked, [`${PROD}/d/${sheet} _blank`])
 assert.match(await tools.tickets_open.call(client, context, {}), /Neben der Unterhaltung geöffnet/)
 // Felder des Boards
 const board = (await call('tickets_list', {})).board

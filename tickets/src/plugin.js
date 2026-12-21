@@ -35,6 +35,14 @@ export function ticketFields(fields, newId) {
   if (!byName("Übergeordnet")) { out.push({ id: newId(), name: "Übergeordnet", type: "text" }); changed = true; }
   return changed ? out : null;
 }
+// Externe Adresse über einen echten <a target="_blank"> im Light-DOM öffnen (so öffnet Buzz den Browser)
+export function openExternal(url, doc = globalThis.document) {
+  if (!/^https?:\/\//i.test(String(url))) return false;
+  const a = doc.createElement("a");
+  a.href = url; a.target = "_blank"; a.rel = "noreferrer"; a.style.display = "none";
+  doc.body.append(a); a.click(); a.remove();
+  return true;
+}
 const hex8 = () => Math.random().toString(16).slice(2, 10).padEnd(8, "0");
 
 export function apply(ctx) {
@@ -43,8 +51,22 @@ export function apply(ctx) {
     intro: `Ein Ticket-Board gehört zu einem Kanal: Wer im Kanal ist, kann es live bearbeiten, auch Agents. ${STORED_IN}.`,
     filter: (d) => d.title?.startsWith(BOARD_TITLE),
     mount: mountDb, view: "board",
-    cfg: { boardFields: ["Zuständig", "Fällig", "Übergeordnet"], cardTag: (rid) => "#" + shortId(rid) },
-    afterMount({ view, conn }) {
+    cfg: ({ id, signer, hub }) => ({
+      boardFields: ["Zuständig", "Fällig", "Übergeordnet"], cardTag: (rid) => "#" + shortId(rid),
+      // Verknüpfte Assets: Titel und Suche über den Schlüssel (CSP lässt im Plugin kein fetch zu)
+      refApi: {
+        resolve: (ids) => hub.api(signer, `/d/${encodeURIComponent(id)}/verweise?ids=${ids.map(encodeURIComponent).join(",")}`),
+        search: (q) => hub.api(signer, `/d/${encodeURIComponent(id)}/verweise/suche?q=${encodeURIComponent(q)}`),
+      },
+    }),
+    afterMount({ view, conn, root }) {
+      // Links im Schatten-DOM sieht der Link-Öffner von Buzz nicht: als echten Link im Light-DOM öffnen
+      root.addEventListener("click", (e) => {
+        const a = e.composedPath().find((n) => n?.matches?.(".db-ref a[href]"));
+        if (!a || e.defaultPrevented) return;
+        e.preventDefault();
+        openExternal(a.href);
+      });
       view.onView?.("board");
       // Felder für Tickets einrichten, sobald der Stand da ist (nur einmal, nur wenn etwas fehlt)
       const fix = () => {
@@ -58,6 +80,7 @@ export function apply(ctx) {
   });
 
   // ---------- Agent-Werkzeuge ----------
+  const assetsArg = { type: "array", items: { type: "string" }, maxItems: 20, description: "Verknüpfte Assets in KI-CollabHub: Dokument-IDs (16 Hex) oder Links …/d/<id>, z. B. aus sheets_list/slides_list" };
   const statusArg = { type: "string", enum: Object.keys(STATUS), description: "todo (offen), in_progress, done, cancelled" };
   // hub.tool gibt den Text der Antwort zurück (bei Fehlern wirft es)
   const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
@@ -90,6 +113,7 @@ export function apply(ctx) {
       assignees: r["Zuständig"] ? String(r["Zuständig"]).split(/\s*,\s*/).filter(Boolean) : [],
       ...(r["Fällig"] ? { due: r["Fällig"] } : {}), ...(r["Übergeordnet"] ? { parent: r["Übergeordnet"] } : {}),
       ...(r._seite ? { description: r._seite } : {}),
+      ...(Array.isArray(r._assets) && r._assets.length ? { assets: r._assets } : {}),
       ...(kids.length ? { subtickets: kids.map((k) => ({ short_id: "#" + shortId(k.id), title: k.Name ?? "", status: STATUS_KEY[k.Status] ?? "todo" })) } : {}),
     };
   };
@@ -110,7 +134,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: "Tickets (Kanban) gehören zu einem Kanal und liegen in KI-CollabHub (ein Board je Kanal). Werkzeuge tickets_*: auflisten, anlegen, Status/Zuständige/Text ändern, Board neben dem Chat öffnen. Übernimm Tickets, an denen du arbeitest (assignees [\"me\"], Status in_progress), und setze done mit Beleg-Link in der Beschreibung. Jedes Ticket hat eine Kurz-ID (#23df51, short_id), mit der du es in Nachrichten nennst und in tickets_update ansprichst. Große Aufgaben teilst du in Untertickets (tickets_create mit parent). Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
+    text: "Tickets (Kanban) gehören zu einem Kanal und liegen in KI-CollabHub (ein Board je Kanal). Werkzeuge tickets_*: auflisten, anlegen, Status/Zuständige/Text ändern, Board neben dem Chat öffnen. Übernimm Tickets, an denen du arbeitest (assignees [\"me\"], Status in_progress), und setze done mit Beleg-Link in der Beschreibung. Jedes Ticket hat eine Kurz-ID (#23df51, short_id), mit der du es in Nachrichten nennst und in tickets_update ansprichst. Große Aufgaben teilst du in Untertickets (tickets_create mit parent). Mit assets verknüpfst du ein Ticket mit Tabellen, Folien, Whiteboards oder Texten aus KI-CollabHub (IDs oder Links). Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
   });
   ctx.agents.addTool({
     name: "tickets_list",
@@ -128,10 +152,10 @@ export function apply(ctx) {
   });
   ctx.agents.addTool({
     name: "tickets_create",
-    description: "Lege ein Ticket im Kanal an (Standard: diese Unterhaltung). parent: Kurz-ID (#abc123) oder id des übergeordneten Tickets. assignees: Namen oder \"me\".",
+    description: "Lege ein Ticket im Kanal an (Standard: diese Unterhaltung). parent: Kurz-ID (#abc123) oder id des übergeordneten Tickets. assignees: Namen oder \"me\". assets: verknüpfte Assets aus KI-CollabHub (Tabellen, Folien, Texte …).",
     inputSchema: {
       type: "object",
-      properties: { title: { type: "string" }, description: { type: "string" }, status: statusArg, assignees: { type: "array", items: { type: "string" } }, due: { type: "string", description: "YYYY-MM-DD" }, channel: { type: "string" }, parent: { type: "string" } },
+      properties: { title: { type: "string" }, description: { type: "string" }, status: statusArg, assignees: { type: "array", items: { type: "string" } }, due: { type: "string", description: "YYYY-MM-DD" }, channel: { type: "string" }, parent: { type: "string" }, assets: assetsArg },
       required: ["title"], additionalProperties: false,
     },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer, channel) => {
@@ -143,6 +167,7 @@ export function apply(ctx) {
       if (args.due) values["Fällig"] = args.due;
       if (up) values["Übergeordnet"] = "#" + shortId(up.id);
       if (args.description) values._seite = args.description;
+      if (Array.isArray(args.assets) && args.assets.length) values._assets = args.assets;
       const r = await edit(hub, signer, b.id, [{ op: "add", values }]);
       const id = /Eintrag (r[0-9a-f]+) angelegt/.exec(r ?? "")?.[1];
       return reply({ ...(id ? { id, short_id: "#" + shortId(id) } : {}), title: values.Name, channel, board: b.url });
@@ -150,10 +175,10 @@ export function apply(ctx) {
   });
   ctx.agents.addTool({
     name: "tickets_update",
-    description: "Ändere ein Ticket (id oder Kurz-ID #abc123): status, title, description, assignees (ersetzt die Liste; Namen oder \"me\"), due, parent (\"\" entfernt).",
+    description: "Ändere ein Ticket (id oder Kurz-ID #abc123): status, title, description, assignees (ersetzt die Liste; Namen oder \"me\"), due, parent (\"\" entfernt), assets (verknüpfte Assets, ersetzt die Liste; [] entfernt alle).",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" }, channel: { type: "string" }, status: statusArg, title: { type: "string" }, description: { type: "string" }, assignees: { type: "array", items: { type: "string" } }, due: { type: "string" }, parent: { type: "string" } },
+      properties: { id: { type: "string" }, channel: { type: "string" }, status: statusArg, title: { type: "string" }, description: { type: "string" }, assignees: { type: "array", items: { type: "string" } }, due: { type: "string" }, parent: { type: "string" }, assets: assetsArg },
       required: ["id"], additionalProperties: false,
     },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer, channel) => {
@@ -167,6 +192,7 @@ export function apply(ctx) {
       if (typeof args.description === "string") values._seite = args.description;
       if (typeof args.due === "string") values["Fällig"] = args.due;
       if (Array.isArray(args.assignees)) values["Zuständig"] = (await names(hub, signer, args.assignees)) || null;
+      if (Array.isArray(args.assets)) values._assets = args.assets;
       if (typeof args.parent === "string") values["Übergeordnet"] = args.parent ? "#" + shortId(find(all, args.parent).id) : null;
       if (!Object.keys(values).length) throw new Error("Nichts zu ändern.");
       await edit(hub, signer, b.id, [{ op: "update", record: t.id, values }]);

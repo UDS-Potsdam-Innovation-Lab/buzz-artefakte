@@ -55,6 +55,23 @@ await p.locator(".db-card", { hasText: "Plakat drucken" }).click();
 await p.waitForTimeout(300);
 await p.screenshot({ path: out + "5-detail.png" });
 R.detail = await p.locator(".db-detail:not([hidden])").count();
+// 5b. Verknüpfte Assets: Agent legt zwei Assets an, Mensch verknüpft sie im Ticket (Titel + Suche über den Schlüssel)
+const stamp = Date.now().toString(36);
+for (const [kind, title] of [["sheet", `Budget ${stamp}`], ["text", `Konzept ${stamp}`]]) await p.evaluate((a) => window.__shim("/agent", { name: "create", args: a }), { kind, title });
+await p.locator('.db-detail [data-d="pick"]').click();
+await p.locator(".db-pick-q").fill(stamp);
+await p.locator(".db-pick-hit", { hasText: `Budget ${stamp}` }).click({ timeout: 10000 });
+await p.locator(".db-pick-hit", { hasText: `Konzept ${stamp}` }).click({ timeout: 10000 });
+await p.locator('.db-detail [data-d="pickclose"]').click();
+await p.waitForTimeout(400);
+R.refs = await p.locator(".db-detail .db-ref").allTextContents().then((t) => t.map((x) => x.replace(/✕/g, "").trim()));
+R.refCount = await p.locator(".db-card", { hasText: "Plakat drucken" }).locator(".db-refcount").textContent().catch(() => null);
+await p.screenshot({ path: out + "5b-verweise.png" });
+await p.locator(".db-ref a", { hasText: `Budget ${stamp}` }).click();
+R.refOpened = await p.evaluate(() => window.__opened.at(-1));
+await p.locator(".db-ref", { hasText: `Konzept ${stamp}` }).locator(".db-ref-x").click();
+await p.waitForTimeout(300);
+R.refsAfterRemove = await p.locator(".db-detail .db-ref").count();
 await p.locator('.db-detail [data-d="close"]').click().catch(() => {});
 // 6. Lösen und Vollbild
 await p.getByRole("link", { name: /Lösen/ }).click();
