@@ -89,7 +89,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: "Whiteboards (Excalidraw) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge whiteboard_*: auflisten, anlegen, lesen, Elemente ergänzen oder ändern, neben dem Chat öffnen. Vor dem Ergänzen whiteboard_get lesen und freie Stellen wählen. Nach dem Anlegen den Titel nennen und whiteboard_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
+    text: "Whiteboards (Excalidraw) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge whiteboard_*: auflisten, anlegen, lesen, Elemente ergänzen oder ändern, neben dem Chat öffnen. Vor dem Ergänzen whiteboard_get lesen und freie Stellen wählen. Nach jedem Anlegen oder Ändern das mitgelieferte Vorschaubild ansehen und die Prüfung lesen: ragt Text heraus, überdeckt sich etwas oder sind Pfeile kaum zu sehen, sofort korrigieren (whiteboard_preview zeigt das Whiteboard jederzeit). Nach dem Anlegen den Titel nennen und whiteboard_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
   });
   ctx.agents.addTool({
     name: "whiteboard_list",
@@ -100,6 +100,8 @@ export function apply(ctx) {
       return reply(r.docs.map((d) => ({ id: d.id, channel, title: d.title, updated: d.updated, url: d.url })));
     }),
   });
+  // Antwort mit Vorschaubild: Buzz gibt es dem Agenten als Bild, damit er sein Ergebnis sieht und prüft
+  const withImage = (r) => (r.image ? { data: r.image.data, type: r.image.type, text: r.text } : r.text);
   ctx.agents.addTool({
     name: "whiteboard_create",
     description: "Neues Whiteboard in einem Kanal (Standard: diese Unterhaltung) anlegen, optional mit ersten Elementen.",
@@ -108,8 +110,10 @@ export function apply(ctx) {
       const d = await hub.create(signer, channel, KIND, need(args, "title"));
       void hub.syncMembers(signer, channel).catch(() => {});
       const list = elems(args.elements);
-      if (list.length) await hub.tool(signer, "board_edit", { id: d.id, ops: [{ op: "add", elements: list }] });
-      return reply({ id: d.id, channel, title: d.title, url: d.url, elements: list.length });
+      const info = reply({ id: d.id, channel, title: d.title, url: d.url, elements: list.length });
+      if (!list.length) return info;
+      const r = await hub.toolResult(signer, "board_edit", { id: d.id, ops: [{ op: "add", elements: list }] });
+      return withImage({ ...r, text: info + "\n" + r.text });
     }),
   });
   ctx.agents.addTool({
@@ -123,22 +127,31 @@ export function apply(ctx) {
   });
   ctx.agents.addTool({
     name: "whiteboard_add",
-    description: "Elemente zu einem Whiteboard hinzufügen (bestehende bleiben). Vorher whiteboard_get lesen, damit nichts überlappt.",
+    description: "Elemente zu einem Whiteboard hinzufügen (bestehende bleiben). Vorher whiteboard_get lesen, damit nichts überlappt. Texte in Formen werden umgebrochen, die Form wächst mit. Liefert eine Prüfung und ein Vorschaubild: immer ansehen und bei Bedarf mit whiteboard_edit korrigieren.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" }, elements: ELEMENTS }, required: ["id", "elements"], additionalProperties: false },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer) => {
       const list = elems(args.elements);
       if (!list.length) throw new Error("elements ist leer.");
-      return await hub.tool(signer, "board_edit", { id: need(args, "id"), ops: [{ op: "add", elements: list }] });
+      return withImage(await hub.toolResult(signer, "board_edit", { id: need(args, "id"), ops: [{ op: "add", elements: list }] }));
     }),
   });
   ctx.agents.addTool({
     name: "whiteboard_edit",
-    description: "Whiteboard ändern, alles oder nichts. ops nacheinander: {op:\"add\", elements:[…]}, {op:\"update\", id, werte:{x?, y?, width?, height?, text?, strokeColor?, backgroundColor?, link?, locked?}}, {op:\"remove\", id}, {op:\"clear\"}.",
+    description: "Whiteboard ändern, alles oder nichts. ops nacheinander: {op:\"add\", elements:[…]}, {op:\"update\", id, werte:{x?, y?, width?, height?, text?, fontSize?, strokeColor?, backgroundColor?, link?, locked?}}, {op:\"remove\", id}, {op:\"clear\"}. Liefert eine Prüfung und ein Vorschaubild: immer ansehen.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" }, ops: { type: "array", items: { type: "object" } } }, required: ["id", "ops"], additionalProperties: false },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer) => {
       const ops = (Array.isArray(args.ops) ? args.ops : []).map((o) => (o?.op === "add" ? { ...o, elements: elems(o.elements) } : o));
       if (!ops.length) throw new Error("ops ist leer.");
-      return await hub.tool(signer, "board_edit", { id: need(args, "id"), ops });
+      return withImage(await hub.toolResult(signer, "board_edit", { id: need(args, "id"), ops }));
+    }),
+  });
+  ctx.agents.addTool({
+    name: "whiteboard_preview",
+    description: "Whiteboard als Bild ansehen und prüfen lassen (Text zu groß für die Form, Überdeckungen, kaum sichtbare Pfeile). Optional Ausschnitt mit x, y, width, height in Board-Koordinaten.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" }, x: { type: "number" }, y: { type: "number" }, width: { type: "number" }, height: { type: "number" } }, required: ["id"], additionalProperties: false },
+    call: (client, context, args) => asAgent(client, context, args, async (hub, signer) => {
+      const area = ["x", "y", "width", "height"].every((k) => typeof args[k] === "number") ? { x: args.x, y: args.y, width: args.width, height: args.height } : {};
+      return withImage(await hub.toolResult(signer, "board_preview", { id: need(args, "id"), ...area }));
     }),
   });
   ctx.agents.addTool({

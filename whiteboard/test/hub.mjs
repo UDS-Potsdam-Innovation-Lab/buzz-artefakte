@@ -34,7 +34,8 @@ const ctx = {
 const mod = await import(new URL('../dist/plugin.js', import.meta.url))
 mod.apply(ctx)
 const context = { channel: CH }
-const call = async (n, args) => { const t = await tools[n].call(client, context, args); try { return JSON.parse(t) } catch { return t } }
+// Antworten mit Bild kommen als { data, type, text }: der erste JSON-Block im Text zählt
+const call = async (n, args) => { const r = await tools[n].call(client, context, args); const t = typeof r === 'string' ? r : r.text; try { return JSON.parse(t) } catch { try { return JSON.parse(t.split('\n}\n')[0] + '\n}') } catch { return t } } }
 
 // Erstes Mal: Agent-Schlüssel noch nicht verbunden -> Link
 let link
@@ -56,7 +57,12 @@ const texts = g.elemente.map(e => e.text).filter(Boolean)
 assert.deepEqual(texts.sort(), ['OK?', 'Start'])
 const arrow = g.elemente.find(e => e.type === 'arrow')
 assert.ok(arrow.start && arrow.end, 'Pfeil verbindet die Formen')
-await call('whiteboard_add', { id: c.id, elements: [{ type: 'sticky', x: 300, y: 0, text: 'Idee' }] })
+const added = await tools.whiteboard_add.call(client, context, { id: c.id, elements: [{ type: 'sticky', x: 300, y: 0, text: 'Idee' }] })
+// Antwort mit Vorschaubild (PNG) und Prüfung, damit der Agent sein Ergebnis sieht
+assert.equal(added.type, 'image/png'); assert.equal(Buffer.from(added.data, 'base64').subarray(1, 4).toString(), 'PNG')
+assert.ok(JSON.parse(added.text).pruefung, added.text)
+const pv = await tools.whiteboard_preview.call(client, context, { id: c.id })
+assert.equal(pv.type, 'image/png')
 g = await call('whiteboard_get', { id: c.id })
 assert.ok(g.elemente.some(e => e.type === 'sticky' && e.text === 'Idee'))
 const sticky = g.elemente.find(e => e.type === 'sticky')

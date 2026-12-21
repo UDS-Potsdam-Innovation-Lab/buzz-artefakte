@@ -102,6 +102,10 @@ export function createCollabHub({ host, getSession, base = BASE }) {
     },
     // Werkzeug von CollabHub (MCP) aufrufen, für Agenten-Werkzeuge der Plugins
     async tool(signer, name, args) {
+      return (await this.toolResult(signer, name, args)).text;
+    },
+    // Wie tool, aber mit dem ersten Bild der Antwort (z. B. Vorschaubild eines Whiteboards): { text, image?: { data, type } }
+    async toolResult(signer, name, args) {
       await ensure(signer);
       const call = () => host.request({ url: base + "/mcp", method: "POST", timeoutMs: 60_000,
         headers: { authorization: "Bearer " + token, "content-type": "application/json", accept: "application/json, text/event-stream" },
@@ -115,9 +119,11 @@ export function createCollabHub({ host, getSession, base = BASE }) {
       let msg;
       try { msg = JSON.parse(line.replace(/^data: /, "")); } catch { throw new Error(`KI-CollabHub antwortet unerwartet (${r.status}).`); }
       if (msg.error) throw new Error(msg.error.message || msg.error_description || String(msg.error) || `KI-CollabHub-Fehler (${r.status})`);
-      const text = msg.result?.content?.map((c) => c.text ?? "").join("\n") ?? "";
+      const content = msg.result?.content ?? [];
+      const text = content.filter((c) => c.type !== "image").map((c) => c.text ?? "").join("\n");
       if (msg.result?.isError) throw new Error(text || "Werkzeug fehlgeschlagen");
-      return text;
+      const img = content.find((c) => c.type === "image" && typeof c.data === "string");
+      return img ? { text, image: { data: img.data, type: img.mimeType || "image/png" } } : { text };
     },
     // Projekt des Kanals (ein Kanal gehört zu höchstens einem Projekt): { project: {...} | null }
     project(signer, channel) {
