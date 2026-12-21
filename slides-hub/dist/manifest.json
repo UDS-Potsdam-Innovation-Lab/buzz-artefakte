@@ -1,0 +1,24 @@
+{
+  "id": "uds.slides",
+  "name": "Folien",
+  "description": "Foliensätze für Kanäle, gespeichert in KI-CollabHub und live gemeinsam bearbeitet, auch von Agents. Präsentieren und PowerPoint-Export.",
+  "apiVersion": 1,
+  "host": {
+    "networkOrigins": [
+      "https://collabhub.pansophia.de"
+    ],
+    "processes": [
+      {
+        "id": "collabhub-bridge",
+        "program": "bash",
+        "args": [
+          "-c",
+          "B=; i=0; while [ $i -lt 2 ]; do B=\"$B$1\"; shift; i=$((i+1)); done\nfor n in \"$(command -v node)\" /opt/homebrew/bin/node /usr/local/bin/node $(ls -d \"$HOME\"/.local/share/mise/installs/node/*/bin/node \"$HOME\"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -rV); do\n  [ -x \"$n\" ] && [ \"$(\"$n\" -p \"process.versions.node.split('.')[0]\" 2>/dev/null)\" -ge 22 ] 2>/dev/null && exec \"$n\" --input-type=module -e \"$B\" -- \"$@\";\ndone; echo \"#close 4000 Node 22 oder neuer nicht gefunden\"; exit 2",
+          "collabhub-bridge",
+          "import readline from 'node:readline'\nconst [base, doc] = process.argv.slice(/\\.m?js$/.test(process.argv[1] || '') ? 2 : 1)\nconst token = process.env.COLLABHUB_TOKEN || ''\nconst out = s => process.stdout.write(s + '\\n')\nlet quitting = false\nconst quit = (line, code = 0) => { if (quitting) return; quitting = true; process.stdout.write(line + '\\n', () => process.exit(code)) }\nconst problem = typeof WebSocket !== 'function' ? 'Node 22 oder neuer nötig'\n  : !/^https?:\\/\\//.test(base || '') || !/^[a-f0-9]+$/.test(doc || '') || !/^nt_\\S+$/.test(token) ? 'Aufruf: bridge.mjs <url> <dokument> mit COLLABHUB_TOKEN=nt_…' : ''\nif (problem) quit('#close 4000 ' + problem, 2)\nelse start()\n\nfunction start () {\n  const ws = new WebSocket(base.replace(/^http/, 'ws').replace(/\\/$/, '') + '/ws/' + doc, { headers: { authorization: 'Bearer ' + token } })\n  ws.binaryType = 'arraybuffer'\n  const pending = []\n  ws.onopen = () => { out('#open'); for (const f of pending.splice(0)) ws.send(f) }\n  ws.onmessage = ",
+          "e => out(Buffer.from(e.data).toString('base64'))\n  ws.onclose = e => quit(`#close ${e.code} ${e.reason || ''}`.trim())\n  ws.onerror = () => { if (ws.readyState !== 1) quit('#close 1006 Verbindung abgelehnt') }\n  const rl = readline.createInterface({ input: process.stdin })\n  rl.on('line', line => {\n    if (!line || line[0] === '#') { if (line === '#end') ws.close(); return }\n    const f = Buffer.from(line, 'base64')\n    ws.readyState === 1 ? ws.send(f) : pending.push(f)\n  })\n  rl.on('close', () => ws.close())\n}\n"
+        ]
+      }
+    ]
+  }
+}
