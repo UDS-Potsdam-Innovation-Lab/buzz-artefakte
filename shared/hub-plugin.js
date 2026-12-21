@@ -86,6 +86,37 @@ export function hubPlugin(ctx, o) {
   }
 
   // Erstes Anmelden: Schlüssel einmal im Browser verbinden
+  // Projekt des Kanals: Link dorthin, sonst Kanal mit einem neuen Projekt verbinden (mehrere Artefakte zusammen,
+  // Kanalmitglieder werden Projektmitglieder). Fehler bleiben leise, die Zeile ist ein Zusatz.
+  function ProjectLine({ channel }) {
+    const [st, setSt] = React.useState({ phase: "loading" });
+    const [title, setTitle] = React.useState("");
+    const load = React.useCallback(async () => {
+      try { const r = await ownerHub.project(owner(), channel); setSt({ phase: "ok", project: r?.project ?? null }); }
+      catch { setSt({ phase: "hidden" }); }
+    }, [channel]);
+    React.useEffect(() => { void load(); }, [load]);
+    const line = { margin: 0, display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", color: "var(--text-subtle, #666)" };
+    if (st.phase === "loading" || st.phase === "hidden") return null;
+    const p = st.project;
+    if (p) return h("p", { className: "text-body-sm", style: line },
+      h("span", { "aria-hidden": true }, "▤"), `Projekt „${p.title}“ · ${p.count} ${p.count === 1 ? "Asset" : "Assets"}`, h(ExtLink, { href: p.url }, "Projekt öffnen ↗"));
+    if (st.phase === "form") return h("form", { className: "text-body-sm", style: line, onSubmit: async (e) => {
+        e.preventDefault();
+        setSt({ phase: "form", busy: true });
+        try { const r = await ownerHub.linkProject(owner(), channel, { title: title.trim() || "Projekt aus Buzz" }); setSt({ phase: "ok", project: r }); void ownerHub.syncMembers(owner(), channel).catch(() => {}); }
+        catch (err) { setSt({ phase: "form", error: err?.message ?? String(err) }); }
+      } },
+      h("label", { style: { display: "flex", gap: "6px", alignItems: "center" } }, "Projektname",
+        h("input", { value: title, onChange: (e) => setTitle(e.target.value), required: true, maxLength: 200, placeholder: "z. B. Projektwoche Klima", style: { font: "inherit", padding: "2px 8px", borderRadius: "6px", border: "1px solid var(--border-standard, #ccc)", background: "transparent", color: "inherit" } })),
+      h(Btn, { type: "submit", disabled: !!st.busy }, st.busy ? "Verbindet …" : "Verbinden"),
+      h(Btn, { variant: "ghost", type: "button", onClick: () => setSt({ phase: "ok", project: null }) }, "Abbrechen"),
+      st.error ? h("span", { role: "alert" }, st.error) : null);
+    return h("p", { className: "text-body-sm", style: line },
+      h("span", { "aria-hidden": true }, "▤"), "Kein Projekt.",
+      h(Btn, { variant: "ghost", onClick: () => setSt({ phase: "form" }), title: "Alle Artefakte dieses Kanals in KI-CollabHub als ein Projekt zusammenfassen; die Kanalmitglieder werden Projektmitglieder." }, "Kanal als Projekt verbinden"));
+  }
+
   function ConnectCard({ link, onRetry }) {
     return h("div", { style: { padding: "var(--space-6, 24px)", display: "grid", gap: "var(--space-3, 12px)", maxWidth: "36rem" } },
       h("h2", { style: { margin: 0, fontSize: "1.25rem", fontWeight: 600 } }, "Mit KI-CollabHub verbinden"),
@@ -153,7 +184,7 @@ export function hubPlugin(ctx, o) {
         actions: h("span", { style: { display: "flex", gap: "4px" } },
           meta ? h(ExtLink, { href: meta.url, look: "ghost", title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
           fs.button) }),
-      h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)" } }, h(StoredIn, { url: meta?.url })),
+      h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)", display: "grid", gap: "4px" } }, h(StoredIn, { url: meta?.url }), meta ? h(ProjectLine, { channel }) : null),
       h("div", { ref: host, style: { position: "relative", flex: 1, minHeight: fs.full ? 0 : "360px", display: "flex", flexDirection: "column" } }));
   }
 
@@ -231,5 +262,21 @@ export function hubPlugin(ctx, o) {
     const opened = ctx.panels.requestOpen({ target: targetOf(chan(args, context), id), channelId: context.channel, ...(context.root ? { rootId: context.root } : {}) });
     return opened ? "Neben der Unterhaltung geöffnet." : "Nicht geöffnet: Der Besitzer sieht diese Unterhaltung gerade nicht in der Desktop-App.";
   };
+  // Projekt des Kanals für Agenten (je Plugin mit eigenem Präfix, z. B. sheet_project)
+  if (o.toolPrefix) ctx.agents.addTool({
+    name: `${o.toolPrefix}_project`,
+    description: "Projekt des Kanals in KI-CollabHub (Standard: diese Unterhaltung): Ein Projekt hält alle Artefakte des Kanals zusammen (Tabellen, Folien, Whiteboards, Tickets, Texte …), die Kanalmitglieder sind Projektmitglieder. Ohne link: Projekt mit allen Assets und Kurzinhalt (oder null). Mit link=true und title: Kanal mit einem neuen Projekt verbinden (nur wenn es noch keins gibt).",
+    inputSchema: { type: "object", properties: { channel: { type: "string" }, link: { type: "boolean" }, title: { type: "string" } }, additionalProperties: false },
+    call: (client, context, args) => asAgent(client, context, args, async (hub, signer, channel) => {
+      if (args?.link) {
+        const p = await hub.linkProject(signer, channel, { title: need(args, "title") });
+        return reply({ verbunden: true, id: p.id, title: p.title, assets: p.count, url: p.url });
+      }
+      const { project } = await hub.project(signer, channel);
+      if (!project) return reply({ project: null, hinweis: `Dieser Kanal gehört zu keinem Projekt. Mit ${o.toolPrefix}_project link=true und title verbinden.` });
+      return hub.tool(signer, "project_get", { id: project.id });
+    }),
+  });
+
   return { kit, h, ownerHub, owner, agentHub, asAgent, need, chan, reply, targetOf, open, HubView };
 }

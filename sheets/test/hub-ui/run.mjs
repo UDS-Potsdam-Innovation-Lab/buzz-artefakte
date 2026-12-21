@@ -30,6 +30,16 @@ await p.getByRole("button", { name: "Anlegen" }).click();
 await p.locator('td[data-k="A2"]').waitFor({ timeout: 30000 });
 await p.getByText("Live", { exact: true }).waitFor({ timeout: 15000 });
 R.storedIn = await p.getByText("Gespeichert in KI-CollabHub").isVisible();
+// Projekt des Kanals: verbinden (frischer Shim) oder anzeigen
+await p.getByText(/Kein Projekt\.|Projekt „/).first().waitFor({ timeout: 10000 });
+if (await p.getByText("Kein Projekt.").isVisible()) {
+  await p.getByRole("button", { name: "Kanal als Projekt verbinden" }).click();
+  await p.getByLabel("Projektname").fill("Klima");
+  await p.getByRole("button", { name: "Verbinden", exact: true }).click();
+}
+R.project = await p.getByText(/Projekt „Klima“ · \d+ Assets?/).waitFor({ timeout: 10000 }).then(() => true, () => false);
+R.projectLink = await p.getByRole("link", { name: /Projekt öffnen/ }).getAttribute("href").catch(() => null);
+await p.screenshot({ path: out + "2b-projekt.png" });
 // 3. Tippen mit Formel
 await p.locator('td[data-k="A2"]').click();
 for (const v of ["Miete", "Strom", "Summe"]) { await p.keyboard.type(v); await p.keyboard.press("Enter"); }

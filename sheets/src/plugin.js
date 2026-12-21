@@ -10,6 +10,7 @@ const ICON = "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/sv
 
 export function apply(ctx) {
   const { asAgent, need, reply, targetOf, open } = hubPlugin(ctx, {
+    toolPrefix: "sheet",
     kind: KIND, title: "Tabellen", noun: "Tabelle", icon: ICON, placeholder: "Neue Tabelle",
     intro: `Tabellen gehören zu einem Kanal: Wer im Kanal ist, kann sie live bearbeiten, auch Agents. ${STORED_IN}.`,
     mount: mountSheet,

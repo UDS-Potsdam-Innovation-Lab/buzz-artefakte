@@ -39,6 +39,7 @@ const hex8 = () => Math.random().toString(16).slice(2, 10).padEnd(8, "0");
 
 export function apply(ctx) {
   const { asAgent, need, reply, targetOf, open } = hubPlugin(ctx, {
+    toolPrefix: "tickets",
     kind: KIND, title: "Tickets", noun: "Board", icon: ICON, placeholder: BOARD_TITLE,
     intro: `Ein Ticket-Board gehört zu einem Kanal: Wer im Kanal ist, kann es live bearbeiten, auch Agents. ${STORED_IN}.`,
     filter: (d) => d.title?.startsWith(BOARD_TITLE),
