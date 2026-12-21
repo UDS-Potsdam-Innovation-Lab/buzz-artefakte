@@ -43,23 +43,45 @@ export function openExternal(url, doc = globalThis.document) {
   doc.body.append(a); a.click(); a.remove();
   return true;
 }
+// Namen für Vorschläge: ohne leere/doppelte, Menschen vor Agents, alphabetisch
+export function memberNames(people) {
+  const seen = new Set();
+  return people.filter((p) => typeof p?.name === "string" && p.name.trim())
+    .sort((a, b) => (Number(!!a.agent) - Number(!!b.agent)) || a.name.trim().localeCompare(b.name.trim(), "de"))
+    .map((p) => p.name.trim()).filter((n) => !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()));
+}
 const hex8 = () => Math.random().toString(16).slice(2, 10).padEnd(8, "0");
 
 export function apply(ctx) {
+  // Namen der Kanalmitglieder (Menschen zuerst, dann Agents), aus der Buzz-Sitzung
+  async function channelNames(channel) {
+    const s = ctx.relay.snapshot()?.session;
+    const row = s?.channels?.list?.()?.channels?.find((c) => c.id === channel);
+    const keys = [...new Set(row?.members ?? [])];
+    if (keys.length && s?.profiles?.ensure) { try { await s.profiles.ensure(keys); } catch { /* Namen optional */ } }
+    const prof = s?.profiles?.snapshot?.() ?? new Map();
+    return memberNames(keys.map((pk) => ({ name: prof.get(pk)?.name, agent: Boolean(prof.get(pk)?.isAgent) })));
+  }
   const { asAgent, need, reply, targetOf, open } = hubPlugin(ctx, {
     toolPrefix: "tickets",
     kind: KIND, title: "Tickets", noun: "Board", icon: ICON, placeholder: BOARD_TITLE,
     intro: `Ein Ticket-Board gehört zu einem Kanal: Wer im Kanal ist, kann es live bearbeiten, auch Agents. ${STORED_IN}.`,
     filter: (d) => d.title?.startsWith(BOARD_TITLE),
     mount: mountDb, view: "board",
-    cfg: ({ id, signer, hub }) => ({
+    cfg: ({ id, signer, hub, channel }) => {
+      // Vorschläge für „Zuständig“: Menschen und Agents des Kanals (Namen wie in Buzz, so schreiben sich Agents selbst ein)
+      const names = [];
+      void channelNames(channel).then((ns) => { names.push(...ns); }, () => {});
+      return {
       boardFields: ["Zuständig", "Fällig", "Übergeordnet"], cardTag: (rid) => "#" + shortId(rid),
+      suggest: (field) => field === "Zuständig" ? names : [],
       // Verknüpfte Assets: Titel und Suche über den Schlüssel (CSP lässt im Plugin kein fetch zu)
       refApi: {
         resolve: (ids) => hub.api(signer, `/d/${encodeURIComponent(id)}/verweise?ids=${ids.map(encodeURIComponent).join(",")}`),
         search: (q) => hub.api(signer, `/d/${encodeURIComponent(id)}/verweise/suche?q=${encodeURIComponent(q)}`),
       },
-    }),
+      };
+    },
     afterMount({ view, conn, root }) {
       // Links im Schatten-DOM sieht der Link-Öffner von Buzz nicht: als echten Link im Light-DOM öffnen
       root.addEventListener("click", (e) => {

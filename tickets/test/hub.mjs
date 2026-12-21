@@ -75,6 +75,8 @@ const fakeDoc = { body: { append (a) { a.parent = 1 } }, createElement: () => ({
 assert.equal(mod.openExternal('javascript:alert(1)', fakeDoc), false)
 assert.equal(mod.openExternal(`${PROD}/d/${sheet}`, fakeDoc), true)
 assert.deepEqual(clicked, [`${PROD}/d/${sheet} _blank`])
+// Vorschläge für „Zuständig“: Menschen vor Agents, ohne Leere und Doppelte
+assert.deepEqual(mod.memberNames([{ name: 'Crafti', agent: true }, { name: 'Jan' }, { name: '' }, { name: ' Jan ' }, {}, { name: 'Anna' }]), ['Anna', 'Jan', 'Crafti'])
 assert.match(await tools.tickets_open.call(client, context, {}), /Neben der Unterhaltung geöffnet/)
 // Felder des Boards
 const board = (await call('tickets_list', {})).board

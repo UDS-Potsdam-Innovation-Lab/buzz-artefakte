@@ -5,6 +5,7 @@ import { buzzKit } from "./buzz-kit.js";
 import { createCollabHub, ownerSigner, agentSigner, NeedsLink, STORED_IN } from "./collabhub.js";
 import { bridgeConnect } from "./bridge-provider.js";
 import HUB_CSS from "collabhub-web/app.css";
+import { commentsHtml, mountComments } from "collabhub-web/comments.js";
 
 // CollabHub-Stil im Schatten-DOM: Variablen von :root auf :host, Schriften von Buzz übernehmen.
 // Buzz schaltet Dunkel selbst (nicht per Systemeinstellung): Dunkel-Blöcke werden zu :host(.dark).
@@ -31,6 +32,10 @@ const SHADOW_CSS = darkBlocks(HUB_CSS
 .hub-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 :where(.hub-work) { position: relative; min-height: 0; display: flex; overflow: hidden; }
 .hub-work { flex: 1; }
+.hub-body { flex: 1; min-height: 0; display: flex; position: relative; }
+.hub-body > .hub-work { flex: 1; }
+/* Kommentare legen sich im schmalen Buzz-Panel über die Ansicht (nie position: fixed im Schatten-DOM) */
+.hub-body > .side.hub-side { position: absolute; inset: 0 0 0 auto; width: min(100%, 320px); z-index: 6; box-shadow: -8px 0 24px rgba(0,0,0,.12); }
 /* Arten bringen ihr eigenes Layout mit (z. B. .db-work als Zeile mit Seitenansicht); :where lässt es gewinnen */`;
 
 // Buzz-Thema auf den Schatten-Wirt übertragen, auch beim Umschalten.
@@ -145,6 +150,9 @@ export function hubPlugin(ctx, o) {
     const host = React.useRef(null);
     const [status, setStatus] = React.useState("Verbindet …");
     const [meta, setMeta] = React.useState(null);
+    const [ccount, setCcount] = React.useState(0);
+    const [cOpen, setCOpen] = React.useState(false);
+    const toggleComments = React.useRef(null);
     const fs = kit.useFullscreen(frame, host);
     React.useEffect(() => {
       let conn = null, alive = true;
@@ -160,18 +168,32 @@ export function hubPlugin(ctx, o) {
           setMeta(m);
           void ownerHub.syncMembers(signer, channel).catch(() => {});
           const root = host.current.shadowRoot ?? host.current.attachShadow({ mode: "open" });
-          root.innerHTML = `<style>${SHADOW_CSS}</style><div class="hub-tools" role="toolbar" aria-label="${o.noun}"></div><div class="hub-work"></div>`;
+          root.innerHTML = `<style>${SHADOW_CSS}</style><div class="hub-tools" role="toolbar" aria-label="${o.noun}"></div><div class="hub-body"><div class="hub-work"></div><aside class="side hub-side" aria-label="Kommentare" hidden>${commentsHtml()}</aside></div>`;
           conn = bridgeConnect(ownerHub, signer, id, { name: me.name, color: "#0e7a57", id: "buzz" }, (st, why) => {
             if (!alive) return;
             setStatus(st === "synced" ? "Live" : st === "open" ? "Lädt …" : "Getrennt" + (why ? ": " + why : ""));
           });
           const view = {
             conn, work: root.querySelector(".hub-work"), tools: root.querySelector(".hub-tools"),
-            cfg: { docId: id, title: m.title, base: ownerHub.base, embed: true, me: { name: me.name }, ...((typeof o.cfg === "function" ? o.cfg({ id, signer, hub: ownerHub }) : o.cfg) ?? {}) },
-            setQuote() {}, onPresence() {},
+            cfg: { docId: id, kind: o.kind, title: m.title, base: ownerHub.base, embed: true, buzz: true, me: { name: me.name, color: "#0e7a57" }, ...((typeof o.cfg === "function" ? o.cfg({ id, signer, hub: ownerHub, channel }) : o.cfg) ?? {}) },
+            onPresence() {},
             // wie core.js in CollabHub: Ansicht nach dem Einhängen setzen (o.view, z. B. "board")
             initView() { if (o.view) view.onView?.(o.view); },
           };
+          // Kommentare und „An Agent“ wie in CollabHub (collabhub-web/comments.js), als Leiste rechts
+          const side = root.querySelector(".hub-side");
+          let panel = null;
+          const openPanel = (p) => {
+            panel = panel === p ? null : p;
+            side.hidden = !panel;
+            for (const sec of side.querySelectorAll("[data-p]")) sec.hidden = sec.dataset.p !== panel;
+            if (panel === "comments") { comments.render(); side.querySelector("#ctext")?.focus(); }
+            setCOpen(panel === "comments");
+          };
+          view.openPanel = openPanel;
+          const comments = mountComments(side, view, { isOpen: () => panel === "comments", open: (p) => { if (panel !== p) openPanel(p); }, onCount: (n) => { if (alive) setCcount(n); } });
+          side.addEventListener("keydown", (e) => { if (e.key === "Escape" && panel) { e.stopPropagation(); openPanel(panel); } });
+          toggleComments.current = () => openPanel("comments");
           o.mount(view);
           o.afterMount?.({ view, conn, root, meta: m, channel });
         } catch (e) { if (!(e instanceof NeedsLink)) console.error(o.noun + ":", e); if (alive) setStatus(e instanceof NeedsLink ? "Nicht verbunden" : "Fehler: " + (e?.message ?? e)); }
@@ -182,6 +204,7 @@ export function hubPlugin(ctx, o) {
     return h(onBack ? kit.Panel : kit.Plain, { ref: frame, label: name, full: fs.full },
       h(kit.Header, { title: name, icon: onBack ? o.icon : undefined, onBack: onBack && !fs.full ? onBack : undefined, backLabel: `Zurück zu ${o.title}`, status,
         actions: h("span", { style: { display: "flex", gap: "4px" } },
+          meta ? h(Btn, { variant: cOpen ? "subtle" : "ghost", onClick: () => toggleComments.current?.(), title: "Kommentare (auch als Auftrag an einen Agenten)", "aria-pressed": cOpen }, ccount ? `Kommentare (${ccount})` : "Kommentare") : null,
           meta ? h(ExtLink, { href: meta.url, look: "ghost", title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
           fs.button) }),
       h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)", display: "grid", gap: "4px" } }, h(StoredIn, { url: meta?.url }), meta ? h(ProjectLine, { channel }) : null),

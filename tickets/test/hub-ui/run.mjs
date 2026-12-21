@@ -72,6 +72,25 @@ R.refOpened = await p.evaluate(() => window.__opened.at(-1));
 await p.locator(".db-ref", { hasText: `Konzept ${stamp}` }).locator(".db-ref-x").click();
 await p.waitForTimeout(300);
 R.refsAfterRemove = await p.locator(".db-detail .db-ref").count();
+// 5c. Zuständig aus Vorschlägen (Kanalmitglieder), Kommentar zum Ticket, „An Agent“
+R.sug = await p.locator(".db-detail .db-sugb").allTextContents();
+await p.locator(".db-detail .db-sugb", { hasText: "Pollen" }).click().catch(() => {});
+await p.locator(".db-detail .db-sugb", { hasText: "Jan Test" }).click().catch(() => {});
+await p.waitForTimeout(300);
+R.assigned = await p.locator('.db-card', { hasText: "Plakat drucken" }).textContent().then((t) => /Zuständig:\s*Pollen, Jan Test/.test(t), () => false);
+await p.locator('.db-detail [data-d="comments"]').click();
+R.cquote = await p.locator("#cquote").textContent();
+await p.locator("#ctext").fill("Bitte bis Freitag");
+await p.locator("#cform button").click();
+await p.waitForTimeout(300);
+R.ccount = await p.locator(".db-card", { hasText: "Plakat drucken" }).locator(".db-ccount").textContent().catch(() => null);
+R.cbtn = await p.getByRole("button", { name: /^Kommentare/ }).first().textContent();
+await p.screenshot({ path: out + "5c-kommentar.png" });
+await p.locator("#clist [data-ask]").first().click();
+await p.waitForTimeout(400);
+R.askAgent = await p.locator("#clist [data-ask]").first().textContent().then((t) => /Kopiert/.test(t), () => false) || await p.locator("#aprompt").inputValue().then((v) => /Bitte bis Freitag/.test(v) && /\/d\/[a-f0-9]{16}/.test(v), () => false);
+await p.screenshot({ path: out + "5d-an-agent.png" });
+await p.getByRole("button", { name: /^Kommentare/ }).first().click();
 await p.locator('.db-detail [data-d="close"]').click().catch(() => {});
 // 6. Lösen und Vollbild
 await p.getByRole("link", { name: /Lösen/ }).click();

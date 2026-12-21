@@ -9,7 +9,9 @@ const post = async (p: string, j: any) => (await fetch(SHIM + p, { method: "POST
 const info = await post("/info", {});
 const VIEWER = info.pubkey, RELAY = "b".repeat(64);
 const CH = [["11111111-1111-4111-8111-111111111111", "infra"], ["22222222-2222-4222-8222-222222222222", "allgemein"]];
-const summaries = CH.map(([id, name]) => ({ id, name, channelType: "stream" }));
+const AGENT = "a".repeat(64);
+const summaries = CH.map(([id, name]) => ({ id, name, channelType: "stream", members: [VIEWER, AGENT] }));
+const PROFILES = new Map<string, any>([[VIEWER, { name: "Jan Test" }], [AGENT, { name: "Pollen", isAgent: true }]]);
 const events: any[] = CH.flatMap(([id, name]) => [
   { kind: 39002, pubkey: RELAY, created_at: 1, tags: [["d", id], ["p", VIEWER]], content: "", id: "m" + id },
   { kind: 39000, pubkey: RELAY, created_at: 1, tags: [["d", id], ["name", name]], content: "", id: "x" + id }]);
@@ -18,7 +20,7 @@ const match = (e: any, f: any) => (!f.kinds || f.kinds.includes(e.kind)) && (!f.
 const session = {
   viewer: VIEWER, relayAuthor: RELAY,
   channels: { ensureList() {}, subscribeList() { return () => {}; }, list: () => ({ status: "ready", channels: summaries }) },
-  profiles: { ensure: async () => {}, snapshot: () => new Map(), subscribe: () => () => {} },
+  profiles: { ensure: async () => {}, snapshot: () => PROFILES, subscribe: () => () => {} },
   async snapshotRead(filters: any[]) { return events.filter((e) => filters.some((f) => match(e, f))); },
   configArtifactWriter: { async sign(t: any) { return post("/sign", t); }, async publish() { throw new Error("Login darf nicht veröffentlichen"); } },
 };
