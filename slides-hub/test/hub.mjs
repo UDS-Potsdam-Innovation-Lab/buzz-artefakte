@@ -1,4 +1,4 @@
-// Ende-zu-Ende ohne Buzz: die Agent-Werkzeuge slides_* aus dist/plugin.js gegen einen lokalen CollabHub.
+// Ende-zu-Ende ohne Buzz: die Agent-Werkzeuge slides_* (Präsentationen, Art presenton) aus dist/plugin.js gegen einen lokalen CollabHub.
 // Aufruf (Node 22, nach dem Bauen): COLLABHUB_SRC=<checkout> node test/hub.mjs
 import crypto from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -41,26 +41,35 @@ let link
 try { await tools.slides_list.call(client, context, {}); assert.fail('Link erwartet') } catch (e) { link = /https?:\S+/.exec(e.message)?.[0]; if (!link) console.error(e) }
 await web.form('/nostr/verbinden', { r: new URL(link).searchParams.get('r'), als: 'agent', agent: 'Lisa' })
 
-assert.deepEqual(await call('slides_list', {}), [], 'ohne Foliensätze leer')
-// Anlegen mit Gliederung und FWU-Vorlage: Startfolie wird ersetzt
-const c = await call('slides_create', { title: 'Statusbericht', preset: 'fwu', outline: '# Statusbericht AIS\nDezember 2026\n\n## Kapitel 1\n\n## Ziele\n- Schulen erreichen\n- Feedback sammeln\nNotiz: kurz halten' })
+assert.deepEqual(await call('slides_list', {}), [], 'ohne Präsentationen leer')
+const tl = await call('slides_templates', {})
+assert.ok(tl.vorlagen.some(v => v.id === 'fwu'), 'Vorlagen aus CollabHub')
+const fwu = await call('slides_templates', { template: 'fwu' })
+assert.ok(fwu.layouts.some(l => l.id === 'kapitel'))
+// Anlegen mit FWU-Vorlage und Folien: Startfolie wird ersetzt
+const c = await call('slides_create', { title: 'Statusbericht', template: 'fwu', slides: [
+  { layout: 'titel_orange', content: { titelblock: { praesentationstitel: 'Statusbericht AIS', datum: 'Dezember 2026' } } },
+  { layout: 'kapitel', content: { kapitel: { kapitel_titel: 'Ziele' } } },
+  { layout: 'inhalt', content: { inhalt: { titel: 'Ziele', punkte: ['Schulen erreichen', 'Feedback sammeln'] } }, notes: 'kurz halten' }
+] })
 assert.match(c.url, /\/d\//)
-assert.equal(c.folien.length, 3, 'drei Folien aus der Gliederung, Startfolie weg: ' + JSON.stringify(c.folien))
+assert.equal(c.folien, 3, 'drei Folien, Startfolie weg: ' + JSON.stringify(c))
 let g = await call('slides_get', { id: c.id })
-const txt = JSON.stringify(g)
-assert.match(txt, /fwu/, 'Design FWU gesetzt')
-assert.match(txt, /Schulen erreichen/)
-// mit slides statt Gliederung
-const d = await call('slides_create', { title: 'Zwei', slides: [{ layout: 'title', title: 'Hallo' }, { layout: 'number', title: '87 %', body: 'der Schulen' }] })
-assert.equal(d.folien.length, 2)
-// ändern, Design, Liste
-const ids = d.folien.map(l => /\[([^\]]+)\]/.exec(l)[1])
-const e = await call('slides_edit', { id: d.id, ops: [{ op: 'update', id: ids[1], slide: { title: '90 %' } }, { op: 'add', slide: { layout: 'text', title: 'Neu', body: '- a' } }] })
-assert.equal(e.folien.length, 3); assert.match(e.folien[1], /90 %/)
-const t = await call('slides_theme', { id: d.id, preset: 'nacht', footer: 'Test' })
-assert.equal(t.design.preset, 'nacht'); assert.equal(t.design.footer, 'Test')
+assert.equal(g.vorlage, 'fwu')
+assert.deepEqual(g.folien.map(f => f.layout), ['titel_orange', 'kapitel', 'inhalt'])
+assert.match(JSON.stringify(g), /Schulen erreichen/)
+// ohne Folien: Titelfolie der Standardvorlage
+const d = await call('slides_create', { title: 'Zwei' })
+assert.equal((await call('slides_get', { id: d.id })).folien.length, 1)
+// ändern, Layout wechseln, Vorlage wechseln, Liste
+const e = await call('slides_edit', { id: c.id, ops: [{ op: 'set', nr: 3, content: { inhalt: { titel: 'Unsere Ziele' } } }, { op: 'insert', layout: 'abschluss' }, { op: 'set', nr: 2, layout: 'plakativ' }] })
+assert.equal(e.folien.length, 4); assert.equal(e.folien[1].layout, 'plakativ'); assert.match(JSON.stringify(e.folien[2]), /Unsere Ziele/)
+const t = await call('slides_template', { id: c.id, template: 'petrol' })
+assert.equal(t.vorlage, 'petrol')
 assert.equal((await call('slides_list', {})).length, 2)
 await assert.rejects(() => tools.slides_edit.call(client, context, { id: d.id, ops: [] }))
+await assert.rejects(() => tools.slides_edit.call(client, context, { id: d.id, ops: [{ op: 'delete', nr: 1 }] }), /mindestens eine Folie/)
+await assert.rejects(() => tools.slides_create.call(client, context, { title: 'x', template: 'gibtsnicht' }), /Vorlage/)
 assert.match(await tools.slides_open.call(client, context, { id: c.id }), /Neben der Unterhaltung geöffnet/)
 await srv.stop()
 console.log('slides ok')

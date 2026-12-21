@@ -119,7 +119,14 @@ export function createCollabHub({ host, getSession, base = BASE }) {
       if (msg.result?.isError) throw new Error(text || "Werkzeug fehlgeschlagen");
       return text;
     },
-    create: (signer, channel, kind, title) => api(signer, "/api/buzz/docs", { method: "POST", body: { ...channelOf(channel), kind, title } }),
+    // Projekt des Kanals (ein Kanal gehört zu höchstens einem Projekt): { project: {...} | null }
+    project(signer, channel) {
+      const c = channelOf(channel);
+      return api(signer, `/api/buzz/project?relay=${encodeURIComponent(c.relay)}&channel=${encodeURIComponent(c.channel)}`);
+    },
+    // Kanal mit einem neuen Projekt (title) oder einem eigenen bestehenden (project: ID) verbinden
+    linkProject: (signer, channel, { title, project } = {}) => api(signer, "/api/buzz/project", { method: "POST", body: { ...channelOf(channel), ...(title ? { title } : {}), ...(project ? { project } : {}) } }),
+    create: (signer, channel, kind, title, extra = {}) => api(signer, "/api/buzz/docs", { method: "POST", body: { ...extra, ...channelOf(channel), kind, title } }),
     // Kanalmitglieder aus der relay-signierten Liste (39002) lesen und an CollabHub geben.
     async syncMembers(signer, channel) {
       const s = getSession()?.session;

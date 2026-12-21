@@ -63,6 +63,7 @@ export function toHubElement(e) {
 
 export function apply(ctx) {
   const { ownerHub, owner, asAgent, need, reply, open } = hubPlugin(ctx, {
+    toolPrefix: "whiteboard",
     kind: KIND, title: "Whiteboards", noun: "Whiteboard", icon: ICON, placeholder: "Neues Whiteboard",
     intro: `Whiteboards gehören zu einem Kanal: Alle im Kanal skizzieren live gemeinsam, auch Agents. ${STORED_IN}.`,
     mount: mountBoard,

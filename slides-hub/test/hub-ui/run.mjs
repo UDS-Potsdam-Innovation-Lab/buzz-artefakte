@@ -1,4 +1,4 @@
-// UI-Durchlauf uds.slides auf CollabHub: node run.mjs <chromium|webkit> [dark] [narrow]
+// UI-Durchlauf uds.slides (Präsentationen, CollabHub-Art presenton): node run.mjs <chromium|webkit> [dark] [narrow]
 // Mit der CSP der Buzz-App (src-tauri/tauri.conf.json); die Shim-Adresse steht für die IPC-Brücke von Buzz.
 import { chromium, webkit } from "@playwright/test";
 const [eng = "chromium", ...flags] = process.argv.slice(2);
@@ -23,57 +23,78 @@ await p.route("http://localhost:5194/?*", async (route) => {
 
 
 const R = {};
-const TITLE = `Folien ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""}`;
+const TITLE = `Präsentation ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""} ${Date.now() % 100000}`; // eindeutig, auch bei mehreren Läufen gegen denselben Shim
 const agent = (name, args) => p.evaluate(([n, a]) => window.__shim("/agent", { name: n, args: a }), [name, args]);
 await p.goto(`http://localhost:5194/?plugin=slides-hub${dark ? "&dark=1" : ""}`);
-await p.getByText(/Mit KI-CollabHub verbinden|Folien/).first().waitFor({ timeout: 30000 });
+await p.getByText("Mit KI-CollabHub verbinden").or(p.getByRole("button", { name: "Neue Präsentation" })).first().waitFor({ timeout: 30000 });
 if (await p.getByText("Mit KI-CollabHub verbinden").isVisible()) {
   await p.getByRole("link", { name: /Im Browser verbinden/ }).click();
   const link = await p.evaluate(() => window.__opened.at(-1));
   await p.evaluate((l) => window.__shim("/confirm", { link: l }), link);
   await p.getByRole("button", { name: "Ich habe verbunden" }).click();
 }
-await p.getByRole("button", { name: "Neuer Foliensatz" }).first().click({ timeout: 20000 });
+await p.getByRole("button", { name: "Neue Präsentation" }).first().click({ timeout: 20000 });
 await p.getByRole("listbox", { name: "Kanäle" }).getByRole("option", { name: /infra/ }).first().click({ timeout: 20000 });
 await p.getByLabel("Titel").fill(TITLE);
 await p.getByRole("button", { name: "Anlegen" }).click();
-await p.getByText("Live", { exact: true }).waitFor({ timeout: 30000 });
-const thumbs = p.locator(".rail .thumb");
-await thumbs.first().waitFor({ timeout: 30000 });
+// Presenton-Editor lädt (aus dem Plugin-Bündel), Startfolie der Vorlage general
+const stage = p.locator(".pres-stage[data-ready] canvas").first();
+await stage.waitFor({ timeout: 60000 });
+const thumbs = p.locator(".pres-ri");
+await p.locator(".pres-ri img:not([hidden])").first().waitFor({ timeout: 30000 });
 R.storedIn = await p.getByText("Gespeichert in KI-CollabHub").isVisible();
 R.start = await thumbs.count();
+R.tpl = await p.locator("#pres-tpl").inputValue();
+await p.waitForTimeout(1500);
 await p.screenshot({ path: out + "1-neu.png" });
-// Agent fügt Folien hinzu: kommen live an
+// Agent legt eine Folie an: kommt live an
 const listed = await agent("list", {});
 const docId = [...(listed.text || "").matchAll(/"id":\s*"([a-f0-9]{16})"[^}]*?"titel":\s*"([^"]*)"/g)].find((m) => m[2] === TITLE)?.[1];
 R.docId = !!docId;
-await agent("slides_edit", { id: docId, ops: [{ op: "add", slide: { layout: "section", title: "Kapitel 1" } }, { op: "add", slide: { layout: "number", title: "87 %", body: "der Schulen" } }] });
-await p.waitForFunction(() => true);
-await thumbs.nth(2).waitFor({ timeout: 15000 });
+const ins = await agent("presenton_edit", { id: docId, ops: [{ op: "insert", layout: "title_description_bullet_points", notes: "vom Agenten" }] });
+R.agentErr = ins.isError ? ins.text : null;
+await thumbs.nth(1).waitFor({ timeout: 15000 });
 R.afterAgent = await thumbs.count();
-// Design: Vorlage FWU
-await p.getByRole("tab", { name: "Design" }).click();
-await p.locator("[data-preset=fwu]").click();
-await p.waitForTimeout(500);
-await thumbs.first().click();
-R.titleBg = await p.locator(".stage .slide, .slide").first().evaluate((e) => getComputedStyle(e).getPropertyValue("--t-title-bg").trim());
-R.font = await p.locator(".slide").first().evaluate((e) => getComputedStyle(e).fontFamily);
+// Vorlage FWU (Auswahl in der Leiste)
+await p.selectOption("#pres-tpl", "fwu");
+await p.waitForFunction(() => true);
+await p.waitForTimeout(3000);
+await thumbs.first().locator(".pres-thumb").click();
+await p.waitForTimeout(2500);
+const read1 = JSON.parse((await agent("read", { id: docId })).text || "{}");
+R.serverTpl = read1.vorlage;
+// FWU-Logo (Bild der Vorlage) geladen? Miniatur zeigt die Folie als Bild
+R.thumbImgs = await p.locator(".pres-ri img:not([hidden])").count();
 await p.screenshot({ path: out + "2-fwu.png" });
+// Text auf der Folie per Doppelklick ändern (Titel der FWU-Titelfolie)
+const box = await stage.boundingBox(); // Folien-Canvas (1280×720); Titel der FWU-Titelfolie sitzt bei ca. 47 % / 49 %
+await p.mouse.dblclick(box.x + box.width * 0.47, box.y + box.height * 0.49);
+const pm = p.locator(".pres-stage .ProseMirror-focused, .pres-engine .ProseMirror-focused").first();
+R.editor = await pm.waitFor({ timeout: 8000 }).then(() => true, () => false);
+if (R.editor) {
+  await p.keyboard.press("ControlOrMeta+a");
+  await p.keyboard.type("Hallo aus Buzz");
+  // Bearbeiten beenden mit Klick in die Notizen (außerhalb der Folie, im Schatten-DOM)
+  await p.locator("#pres-notes").click();
+  await p.waitForTimeout(2500);
+}
+const read2 = (await agent("read", { id: docId })).text || "";
+R.textSaved = read2.includes("Hallo aus Buzz");
+await p.screenshot({ path: out + "3-text.png" });
 // Präsentieren und zurück
-await p.getByRole("button", { name: "Präsentieren" }).click();
-await p.locator(".present").waitFor({ timeout: 5000 });
-R.present = await p.locator(".present").isVisible();
-await p.screenshot({ path: out + "3-praesentieren.png" });
+await p.locator("#pres-present").click();
+await p.locator(".pres-show .pres-slideimg").waitFor({ timeout: 20000 });
+R.present = await p.locator(".pres-show").isVisible();
+R.pnr = await p.locator(".pres-show .pres-pnr").textContent();
+await p.screenshot({ path: out + "4-praesentieren.png" });
 await p.keyboard.press("Escape");
-await p.waitForTimeout(400);
-R.presentClosed = (await p.locator(".present").count()) === 0;
-// PowerPoint-Export über das Plugin (Download landet in Buzz im Ordner Downloads)
-R.pdfHidden = (await p.locator("#pdf").count()) === 0;
-await p.locator("summary[title=Herunterladen]").click();
-const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 20000 }), p.getByRole("button", { name: "PowerPoint (.pptx)" }).click()]);
-R.download = dl.suggestedFilename();
-const read = JSON.parse((await agent("read", { id: docId })).text || "{}");
-R.serverSlides = (read.folien ?? read.slides ?? []).length;
-await p.screenshot({ path: out + "4-ende.png" });
+await p.waitForTimeout(500);
+R.presentClosed = (await p.locator(".pres-show").count()) === 0;
+// PowerPoint-Export (Download landet in Buzz im Ordner Downloads; kein Druckfenster)
+await p.locator('summary[title="Herunterladen"]').click();
+const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.locator("#pres-pptx").click()]);
+R.download = dl.suggestedFilename(); R.downloadIsTitle = R.download.normalize("NFC") === `${TITLE}.pptx`; // WebKit liefert den Namen in NFD
+R.serverSlides = (JSON.parse((await agent("read", { id: docId })).text || "{}").folien ?? []).length;
+await p.screenshot({ path: out + "5-ende.png" });
 console.log(JSON.stringify({ R, errs, csp }, null, 1));
 await b.close();
