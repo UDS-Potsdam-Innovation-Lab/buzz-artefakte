@@ -1,4 +1,4 @@
-// Tabellen auf KI-CollabHub: Die Daten liegen in CollabHub (nicht mehr auf dem Relay), gebunden an
+// Tabellen auf CollabHub: Die Daten liegen in CollabHub (nicht mehr auf dem Relay), gebunden an
 // einen Buzz-Kanal. Bearbeitet wird mit dem Tabellen-Editor von CollabHub, live über die Brücke.
 import { hubPlugin, STORED_IN } from "../../shared/hub-plugin.js";
 import { mount as mountSheet } from "collabhub-web/kinds/sheet.js";
@@ -26,7 +26,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: `Tabellen (wie Excel) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge sheet_*: anlegen, lesen, Zellen setzen (Werte oder Formeln wie =SUMME(A1:A5)), Auswahl-Spalten mit festen Werten festlegen (sheet_select, z. B. Status oder Priorität), neben dem Chat öffnen. Nach dem Anlegen den Titel nennen und sheet_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
+    text: `Tabellen (wie Excel) gehören zu einem Kanal und liegen in CollabHub. Werkzeuge sheet_*: anlegen, lesen, Zellen setzen (Werte oder Formeln wie =SUMME(A1:A5)), Auswahl-Spalten mit festen Werten festlegen (sheet_select, z. B. Status oder Priorität), neben dem Chat öffnen. Nach dem Anlegen den Titel nennen und sheet_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
   });
   ctx.agents.addTool({
     name: "sheet_list",

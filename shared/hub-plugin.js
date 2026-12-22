@@ -1,4 +1,4 @@
-// Gemeinsamer Rahmen für Plugins auf KI-CollabHub: Anmelden (Nostr), Verbinden-Karte, Liste je Kanal,
+// Gemeinsamer Rahmen für Plugins auf CollabHub: Anmelden (Nostr), Verbinden-Karte, Liste je Kanal,
 // CollabHub-Editor im Schatten-DOM (live über die Brücke), Vollbild, Lösen, Panel neben dem Chat,
 // und Helfer für Agent-Werkzeuge (der Agent arbeitet mit seinem eigenen Schlüssel).
 import { buzzKit } from "./buzz-kit.js";
@@ -120,18 +120,18 @@ export function hubPlugin(ctx, o) {
       st.error ? h("span", { role: "alert" }, st.error) : null);
     return h("p", { className: "text-body-sm", style: line },
       h("span", { "aria-hidden": true }, "▤"), "Kein Projekt.",
-      h(Btn, { variant: "ghost", onClick: () => setSt({ phase: "form" }), title: "Alle Artefakte dieses Kanals in KI-CollabHub als ein Projekt zusammenfassen; die Kanalmitglieder werden Projektmitglieder." }, "Kanal als Projekt verbinden"));
+      h(Btn, { variant: "ghost", onClick: () => setSt({ phase: "form" }), title: "Alle Artefakte dieses Kanals in CollabHub als ein Projekt zusammenfassen; die Kanalmitglieder werden Projektmitglieder." }, "Kanal als Projekt verbinden"));
   }
 
   function ConnectCard({ link, onRetry }) {
     return h("div", { style: { padding: "var(--space-6, 24px)", display: "grid", gap: "var(--space-3, 12px)", maxWidth: "36rem" } },
-      h("h2", { style: { margin: 0, fontSize: "1.25rem", fontWeight: 600 } }, "Mit KI-CollabHub verbinden"),
-      h("p", { style: { margin: 0 } }, `${o.title} liegen jetzt in KI-CollabHub. Verbinde deinen Nostr-Schlüssel einmal mit deinem CollabHub-Konto: Der Link öffnet sich im Browser, dort bestätigst du mit einem Klick.`),
+      h("h2", { style: { margin: 0, fontSize: "1.25rem", fontWeight: 600 } }, "Mit CollabHub verbinden"),
+      h("p", { style: { margin: 0 } }, `${o.title} liegen jetzt in CollabHub. Verbinde deinen Nostr-Schlüssel einmal mit deinem CollabHub-Konto: Der Link öffnet sich im Browser, dort bestätigst du mit einem Klick.`),
       h("div", { style: { display: "flex", gap: "var(--space-2, 8px)", flexWrap: "wrap" } },
         h(ExtLink, { href: link, look: "prominent" }, "Im Browser verbinden ↗"),
         h(Btn, { variant: "ghost", onClick: onRetry }, "Ich habe verbunden"),
         h(CopyLink, { url: link })),
-      h("p", { className: "text-body-sm", style: muted }, "Noch kein Konto? Frag eine Person mit Admin-Rechten in KI-CollabHub nach einer Einladung."));
+      h("p", { className: "text-body-sm", style: muted }, "Noch kein Konto? Frag eine Person mit Admin-Rechten in CollabHub nach einer Einladung."));
   }
 
   function useGate() {
@@ -266,8 +266,8 @@ export function hubPlugin(ctx, o) {
     const [gate, retry] = useGate();
     if (gate.phase === "link") return h(kit.Panel, { label: o.title }, h(kit.Header, { title: o.title, icon: o.icon }), h(ConnectCard, { link: gate.link, onRetry: retry }));
     if (gate.phase === "error") return h(kit.Panel, { label: o.title }, h(kit.Header, { title: o.title, icon: o.icon }),
-      h("div", { style: { padding: "var(--space-6, 24px)" } }, h("p", null, "KI-CollabHub ist gerade nicht erreichbar: " + gate.error), h(Btn, { onClick: retry }, "Erneut versuchen")));
-    if (gate.phase === "checking") return h(kit.Panel, { label: o.title }, h(kit.Header, { title: o.title, icon: o.icon, status: "Verbindet mit KI-CollabHub …" }));
+      h("div", { style: { padding: "var(--space-6, 24px)" } }, h("p", null, "CollabHub ist gerade nicht erreichbar: " + gate.error), h(Btn, { onClick: retry }, "Erneut versuchen")));
+    if (gate.phase === "checking") return h(kit.Panel, { label: o.title }, h(kit.Header, { title: o.title, icon: o.icon, status: "Verbindet mit CollabHub …" }));
     return h(List, props);
   }
   ctx.pages.register({ id: "main", title: o.title, primary: true, layout: "workspace", placement: "dock", icon: o.icon, component: Page });
@@ -292,7 +292,7 @@ export function hubPlugin(ctx, o) {
     const hub = agentHub(client);
     try { return await f(hub, agentSigner(client, channel), channel); }
     catch (e) {
-      if (e instanceof NeedsLink) throw new Error(`Dein Nostr-Schlüssel ist noch nicht mit KI-CollabHub verbunden. Bitte deine Person, diesen Link zu öffnen und dich als ihren Agenten zu bestätigen: ${e.link}`);
+      if (e instanceof NeedsLink) throw new Error(`Dein Nostr-Schlüssel ist noch nicht mit CollabHub verbunden. Bitte deine Person, diesen Link zu öffnen und dich als ihren Agenten zu bestätigen: ${e.link}`);
       throw e;
     }
   };
@@ -306,7 +306,7 @@ export function hubPlugin(ctx, o) {
   // Projekt des Kanals für Agenten (je Plugin mit eigenem Präfix, z. B. sheet_project)
   if (o.toolPrefix) ctx.agents.addTool({
     name: `${o.toolPrefix}_project`,
-    description: "Projekt des Kanals in KI-CollabHub (Standard: diese Unterhaltung): Ein Projekt hält alle Artefakte des Kanals zusammen (Tabellen, Folien, Whiteboards, Tickets, Texte …), die Kanalmitglieder sind Projektmitglieder. Ohne link: Projekt mit allen Assets und Kurzinhalt (oder null). Mit link=true und title: Kanal mit einem neuen Projekt verbinden (nur wenn es noch keins gibt).",
+    description: "Projekt des Kanals in CollabHub (Standard: diese Unterhaltung): Ein Projekt hält alle Artefakte des Kanals zusammen (Tabellen, Folien, Whiteboards, Tickets, Texte …), die Kanalmitglieder sind Projektmitglieder. Ohne link: Projekt mit allen Assets und Kurzinhalt (oder null). Mit link=true und title: Kanal mit einem neuen Projekt verbinden (nur wenn es noch keins gibt).",
     inputSchema: { type: "object", properties: { channel: { type: "string" }, link: { type: "boolean" }, title: { type: "string" } }, additionalProperties: false },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer, channel) => {
       if (args?.link) {

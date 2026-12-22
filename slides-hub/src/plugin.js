@@ -1,4 +1,4 @@
-// Folien auf KI-CollabHub: Präsentationen je Kanal (CollabHub-Art "presenton": Presenton-Vorlagen und -Editor),
+// Folien auf CollabHub: Präsentationen je Kanal (CollabHub-Art "presenton": Presenton-Vorlagen und -Editor),
 // live über die Brücke. Menschen bearbeiten im Presenton-Editor aus CollabHub (im Schatten-DOM, lazy geladen),
 // Agents über slides_* (MCP presenton_*, eigener Schlüssel).
 // Die erste Fassung (Presenton-Editor, Speicher auf dem Relay) liegt unverändert in ../slides.
@@ -59,7 +59,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: `Folien (Präsentationen mit fertigen Vorlagen) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge slides_*: Vorlagen und Layouts ansehen (slides_templates), auflisten, anlegen (slides_create mit template und slides [{layout, content, notes}]), lesen, ändern (slides_edit: set/insert/delete/move, Layout wechseln), Vorlage wechseln (slides_template), neben dem Chat öffnen. Vorlagen: ${TEMPLATES}; für FWU-Decks template „fwu“. Vor dem Anlegen slides_templates mit template lesen und alle Textfelder füllen (sonst bleibt Beispieltext; bei fwu das Feld datum weglassen, dort steht dann immer der heutige Tag), Längen einhalten, Icons sind Phosphor-Namen. Eine Aussage pro Folie, Details in notes. Klassifizierung je Präsentation mit slides_edit und klasse (oeffentlich, intern, vertraulich, streng), nur wenn ein Mensch die Stufe nennt. Präsentieren und Export (PowerPoint, PDF) machen die Menschen in der Oberfläche. Nach dem Anlegen den Titel nennen und slides_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
+    text: `Folien (Präsentationen mit fertigen Vorlagen) gehören zu einem Kanal und liegen in CollabHub. Werkzeuge slides_*: Vorlagen und Layouts ansehen (slides_templates), auflisten, anlegen (slides_create mit template und slides [{layout, content, notes}]), lesen, ändern (slides_edit: set/insert/delete/move, Layout wechseln), Vorlage wechseln (slides_template), neben dem Chat öffnen. Vorlagen: ${TEMPLATES}; für FWU-Decks template „fwu“. Vor dem Anlegen slides_templates mit template lesen und alle Textfelder füllen (sonst bleibt Beispieltext; bei fwu das Feld datum weglassen, dort steht dann immer der heutige Tag), Längen einhalten, Icons sind Phosphor-Namen. Eine Aussage pro Folie, Details in notes. Klassifizierung je Präsentation mit slides_edit und klasse (oeffentlich, intern, vertraulich, streng), nur wenn ein Mensch die Stufe nennt. Präsentieren und Export (PowerPoint, PDF) machen die Menschen in der Oberfläche. Nach dem Anlegen den Titel nennen und slides_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
   });
   ctx.agents.addTool({
     name: "slides_templates",
@@ -110,13 +110,14 @@ export function apply(ctx) {
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" }, channel: { type: "string" }, ops: { type: "array", items: { type: "object" } },
-        klasse: { type: "string", enum: ["", "oeffentlich", "intern", "vertraulich", "streng"], description: "Klassifizierung der ganzen Präsentation, steht auf jeder Folie; leer = keine" } },
+        klasse: { type: "string", enum: ["", "oeffentlich", "intern", "vertraulich", "streng"], description: "Klassifizierung der ganzen Präsentation, steht auf jeder Folie; leer = keine" },
+        jubilaeum: { type: "boolean", description: "Nur Vorlage fwu: Logo „75 Jahre FWU“ auf den Titelfolien zeigen, Standard true" } },
       required: ["id"], additionalProperties: false,
     },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer) => {
       const ops = Array.isArray(args.ops) ? args.ops : [];
-      if (!ops.length && args.klasse === undefined) throw new Error("ops oder klasse angeben.");
-      return reply(await tool(hub, signer, "presenton_edit", { id: need(args, "id"), ops, ...(args.klasse === undefined ? {} : { klasse: args.klasse }) }));
+      if (!ops.length && args.klasse === undefined && args.jubilaeum === undefined) throw new Error("ops, klasse oder jubilaeum angeben.");
+      return reply(await tool(hub, signer, "presenton_edit", { id: need(args, "id"), ops, ...(args.klasse === undefined ? {} : { klasse: args.klasse }), ...(args.jubilaeum === undefined ? {} : { jubilaeum: args.jubilaeum }) }));
     }),
   });
   ctx.agents.addTool({

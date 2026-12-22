@@ -1,4 +1,4 @@
-# UI-Test: Tickets auf KI-CollabHub
+# UI-Test: Tickets auf CollabHub
 
 Gleicher Aufbau wie `sheets/test/hub-ui` (Shim, Vite, main.tsx); die Seite mit `?plugin=tickets` laden.
 `run.mjs` nach `<buzz-app>/.hubticketstest-run.mjs` kopieren und wie dort beschrieben mit `chromium`, `webkit dark`, `chromium dark narrow`, `webkit narrow` laufen lassen.

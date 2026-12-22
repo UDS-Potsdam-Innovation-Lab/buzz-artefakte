@@ -1,4 +1,4 @@
-// Whiteboards auf KI-CollabHub: Excalidraw-Whiteboards je Kanal (CollabHub-Art "board"), live über die Brücke.
+// Whiteboards auf CollabHub: Excalidraw-Whiteboards je Kanal (CollabHub-Art "board"), live über die Brücke.
 // Menschen zeichnen im Editor von CollabHub (im Schatten-DOM), Agents arbeiten über whiteboard_* (MCP, eigener Schlüssel).
 // Die frühere Relay-Fassung liegt in plugin-relay.js/store.js (für eine spätere Migration).
 import { hubPlugin, STORED_IN } from "../../shared/hub-plugin.js";
@@ -89,7 +89,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: "Whiteboards (Excalidraw) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge whiteboard_*: auflisten, anlegen, lesen, Elemente ergänzen oder ändern, neben dem Chat öffnen. Vor dem Ergänzen whiteboard_get lesen und freie Stellen wählen. Nach jedem Anlegen oder Ändern das mitgelieferte Vorschaubild ansehen und die Prüfung lesen: ragt Text heraus, überdeckt sich etwas oder sind Pfeile kaum zu sehen, sofort korrigieren (whiteboard_preview zeigt das Whiteboard jederzeit). Nach dem Anlegen den Titel nennen und whiteboard_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
+    text: "Whiteboards (Excalidraw) gehören zu einem Kanal und liegen in CollabHub. Werkzeuge whiteboard_*: auflisten, anlegen, lesen, Elemente ergänzen oder ändern, neben dem Chat öffnen. Vor dem Ergänzen whiteboard_get lesen und freie Stellen wählen. Nach jedem Anlegen oder Ändern das mitgelieferte Vorschaubild ansehen und die Prüfung lesen: ragt Text heraus, überdeckt sich etwas oder sind Pfeile kaum zu sehen, sofort korrigieren (whiteboard_preview zeigt das Whiteboard jederzeit). Nach dem Anlegen den Titel nennen und whiteboard_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
   });
   ctx.agents.addTool({
     name: "whiteboard_list",

@@ -1,7 +1,7 @@
 {
   "id": "uds.whiteboard",
   "name": "Whiteboards",
-  "description": "Excalidraw-Whiteboards für Kanäle, gespeichert in KI-CollabHub und live gemeinsam bearbeitet, auch von Agents.",
+  "description": "Excalidraw-Whiteboards für Kanäle, gespeichert in CollabHub und live gemeinsam bearbeitet, auch von Agents.",
   "apiVersion": 1,
   "host": {
     "networkOrigins": [

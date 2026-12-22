@@ -5,7 +5,7 @@ Zugriff = Kanal-Mitgliedschaft: Wer im Kanal ist, sieht und bearbeitet sie, Mens
 
 | Ordner | Plugin | Inhalt |
 |---|---|---|
-| `whiteboard/` | `uds.whiteboard` „Whiteboards“ | Excalidraw-Whiteboards je Kanal in KI-CollabHub (live mit dem Web), Agent-Werkzeuge `whiteboard_*` |
+| `whiteboard/` | `uds.whiteboard` „Whiteboards“ | Excalidraw-Whiteboards je Kanal in CollabHub (live mit dem Web), Agent-Werkzeuge `whiteboard_*` |
 | `sheets/` | `uds.sheets` „Tabellen“ | Tabellen mit Formeln, Agent-Werkzeuge `sheet_*` |
 | `slides/` | `uds.slides` „Folien“ | Foliensätze wie Slide-Artefakte: direkt auf der Folie bearbeiten, Layouts und Designs, Präsentieren, eigenes Fenster bzw. HTML-Datei, Export als PowerPoint, Agent-Werkzeuge `slides_*` |
 | `tickets/` | `uds.tickets` „Tickets“ | Kanban-Board pro Kanal und über alle Kanäle („Alle Kanäle“) auf Buzz-Tasks (`buzz.task`), Agent-Werkzeuge `tickets_*` |

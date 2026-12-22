@@ -26,8 +26,8 @@ const R = {};
 const TITLE = `Präsentation ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""} ${Date.now() % 100000}`; // eindeutig, auch bei mehreren Läufen gegen denselben Shim
 const agent = (name, args) => p.evaluate(([n, a]) => window.__shim("/agent", { name: n, args: a }), [name, args]);
 await p.goto(`http://localhost:5194/?plugin=slides-hub${dark ? "&dark=1" : ""}`);
-await p.getByText("Mit KI-CollabHub verbinden").or(p.getByRole("button", { name: "Neue Präsentation" })).first().waitFor({ timeout: 30000 });
-if (await p.getByText("Mit KI-CollabHub verbinden").isVisible()) {
+await p.getByText("Mit CollabHub verbinden").or(p.getByRole("button", { name: "Neue Präsentation" })).first().waitFor({ timeout: 30000 });
+if (await p.getByText("Mit CollabHub verbinden").isVisible()) {
   await p.getByRole("link", { name: /Im Browser verbinden/ }).click();
   const link = await p.evaluate(() => window.__opened.at(-1));
   await p.evaluate((l) => window.__shim("/confirm", { link: l }), link);
@@ -42,7 +42,7 @@ const stage = p.locator(".pres-stage[data-ready] canvas").first();
 await stage.waitFor({ timeout: 60000 });
 const thumbs = p.locator(".pres-ri");
 await p.locator(".pres-ri img:not([hidden])").first().waitFor({ timeout: 30000 });
-R.storedIn = await p.getByText("Gespeichert in KI-CollabHub").isVisible();
+R.storedIn = await p.getByText("Gespeichert in CollabHub").isVisible();
 R.start = await thumbs.count();
 R.tpl = await p.locator("#pres-tpl").inputValue();
 await p.waitForTimeout(1500);
@@ -119,6 +119,13 @@ R.klasse = await p.locator(".pres-stage .klasse-marke").textContent();
 R.klasseChip = await p.locator(".ek-klasse").textContent();
 await p.waitForTimeout(800); await p.screenshot({ path: out + "8-klasse-folie.png" });
 R.klasseServer = JSON.parse((await agent("read", { id: docId })).text || "{}").klassifizierung;
+// 75-Jahre-Logo (nur Vorlage fwu): aus dem Menü ausblenden und zurückholen, gezählt werden helle Bildpunkte an seiner Stelle
+await p.locator(".pres-side [data-nr], .pres-thumb, .pres-list > *").first().click().catch(() => {});
+const logo = () => p.locator(".pres-stage").evaluate((st) => { let n = 0; for (const cv of st.querySelectorAll("canvas")) { const k = cv.width / 1280; if (!k || cv.height < 10) continue; const d = cv.getContext("2d").getImageData(52 * k, 600 * k, 110 * k, 82 * k).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && d[i + 2] > 180 && d[i + 2] < 248) n++; } return n; });
+const jubi = async () => { await p.locator('summary[title="Herunterladen"]').click(); await p.locator("#pres-jubi").click(); await p.waitForTimeout(1500); return JSON.parse((await agent("read", { id: docId })).text || "{}").jubilaeum; };
+R.logoDa = (await logo()) > 50; R.jubiAus = (await jubi()) === false; R.logoWeg = (await logo()) === 0;
+await p.screenshot({ path: out + "9-ohne-logo.png" });
+R.jubiAn = (await jubi()) === true; R.logoZurueck = (await logo()) > 50;
 // PowerPoint-Export (Download landet in Buzz im Ordner Downloads; kein Druckfenster)
 await p.locator('summary[title="Herunterladen"]').click();
 const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.locator("#pres-pptx").click()]);

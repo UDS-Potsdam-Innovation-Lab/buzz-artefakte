@@ -1,4 +1,4 @@
-# UI-Test: Tabellen auf KI-CollabHub
+# UI-Test: Tabellen auf CollabHub
 
 Browser-Durchlauf des gebauten Plugins (`sheets/dist/plugin.js`) mit der echten Plugin-Oberfläche von Buzz,
 einem lokalen CollabHub und der echten Brücke (`host.spawn` startet den Manifest-Befehl mit `PATH=/usr/bin:/bin`).

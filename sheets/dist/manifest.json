@@ -1,7 +1,7 @@
 {
   "id": "uds.sheets",
   "name": "Tabellen",
-  "description": "Tabellen mit Formeln für Kanäle, gespeichert in KI-CollabHub und live gemeinsam bearbeitet, auch von Agents.",
+  "description": "Tabellen mit Formeln für Kanäle, gespeichert in CollabHub und live gemeinsam bearbeitet, auch von Agents.",
   "apiVersion": 1,
   "host": {
     "networkOrigins": [

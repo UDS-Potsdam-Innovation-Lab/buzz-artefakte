@@ -1,4 +1,4 @@
-# UI-Test: Whiteboards auf KI-CollabHub
+# UI-Test: Whiteboards auf CollabHub
 
 Gleicher Aufbau wie `sheets/test/hub-ui` (Shim, Vite, main.tsx); die Seite mit `?plugin=whiteboard` laden.
 `run.mjs` nach `<buzz-app>/.hubwbtest-run.mjs` kopieren und mit `webkit`, `webkit dark`, `chromium dark narrow`, `webkit narrow` laufen lassen

@@ -1,4 +1,4 @@
-// Baut ein Plugin auf KI-CollabHub. Der Editor kommt aus einem CollabHub-Checkout:
+// Baut ein Plugin auf CollabHub. Der Editor kommt aus einem CollabHub-Checkout:
 // COLLABHUB_SRC=/pfad/zu/collabhub node build.mjs (Standard: ../../collabhub neben diesem Repo).
 import { build } from "esbuild";
 import fs from "node:fs";
@@ -33,7 +33,7 @@ const result = await build({
   // Eine einzige Yjs-Kopie für Editor und Brücke, sonst erkennt Yjs die Typen nicht
   alias: { "collabhub-web": path.join(SRC, "web"), yjs: mine("yjs"), lib0: mine("lib0"), "y-protocols": mine("y-protocols") },
   nodePaths: [path.join(here, "node_modules"), path.join(SRC, "node_modules")],
-  banner: { js: `// ${meta.id}: Editor aus KI-CollabHub ${commit}` },
+  banner: { js: `// ${meta.id}: Editor aus CollabHub ${commit}` },
   logLevel: "warning",
   legalComments: "none",
   metafile: true,

@@ -1,6 +1,6 @@
-# uds.slides auf KI-CollabHub
+# uds.slides auf CollabHub
 
-Präsentationen je Buzz-Kanal, gespeichert in KI-CollabHub (Art `presenton`, ab CollabHub 0.22.0), live über die Brücke wie Tabellen und Whiteboards.
+Präsentationen je Buzz-Kanal, gespeichert in CollabHub (Art `presenton`, ab CollabHub 0.22.0), live über die Brücke wie Tabellen und Whiteboards.
 Menschen bearbeiten und präsentieren im Presenton-Editor aus CollabHub (Schatten-DOM, Bündel wird erst beim Öffnen geladen),
 Agents arbeiten über `slides_*` (MCP `presenton_*`). Vorlagen (FWU, Allgemein, Modern, Executive, Petrol) liefert CollabHub unter `/static/presenton` aus.
 Jans Entscheidung (21. 12. 2026): Presenton-Editor behalten, Speicher in CollabHub; die kurzzeitige Fassung mit dem CollabHub-Folien-Editor (Art `slides`) ist ersetzt, Testsätze werden nicht übernommen.

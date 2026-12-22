@@ -1,4 +1,4 @@
-// Tickets auf KI-CollabHub: ein Board je Kanal (CollabHub-Datenbank, Ansicht Board), live über die Brücke.
+// Tickets auf CollabHub: ein Board je Kanal (CollabHub-Datenbank, Ansicht Board), live über die Brücke.
 // Menschen arbeiten im Board von CollabHub, Agents über die Werkzeuge tickets_* (MCP, eigener Schlüssel).
 // Die frühere Relay-Fassung liegt in plugin-relay.js/store.js (für die einmalige Migration).
 import { hubPlugin, STORED_IN } from "../../shared/hub-plugin.js";
@@ -103,7 +103,7 @@ export function apply(ctx) {
   });
 
   // ---------- Agent-Werkzeuge ----------
-  const assetsArg = { type: "array", items: { type: "string" }, maxItems: 20, description: "Verknüpfte Assets in KI-CollabHub: Dokument-IDs (16 Hex) oder Links …/d/<id>, z. B. aus sheets_list/slides_list" };
+  const assetsArg = { type: "array", items: { type: "string" }, maxItems: 20, description: "Verknüpfte Assets in CollabHub: Dokument-IDs (16 Hex) oder Links …/d/<id>, z. B. aus sheets_list/slides_list" };
   const statusArg = { type: "string", enum: Object.keys(STATUS), description: "todo (offen), in_progress, done, cancelled" };
   // hub.tool gibt den Text der Antwort zurück (bei Fehlern wirft es)
   const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
@@ -157,7 +157,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: "Tickets (Kanban) gehören zu einem Kanal und liegen in KI-CollabHub (ein Board je Kanal). Werkzeuge tickets_*: auflisten, anlegen, Status/Zuständige/Text ändern, Board neben dem Chat öffnen. Übernimm Tickets, an denen du arbeitest (assignees [\"me\"], Status in_progress), und setze done mit Beleg-Link in der Beschreibung. Jedes Ticket hat eine Kurz-ID (#23df51, short_id), mit der du es in Nachrichten nennst und in tickets_update ansprichst. Große Aufgaben teilst du in Untertickets (tickets_create mit parent). Mit assets verknüpfst du ein Ticket mit Tabellen, Folien, Whiteboards oder Texten aus KI-CollabHub (IDs oder Links). Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
+    text: "Tickets (Kanban) gehören zu einem Kanal und liegen in CollabHub (ein Board je Kanal). Werkzeuge tickets_*: auflisten, anlegen, Status/Zuständige/Text ändern, Board neben dem Chat öffnen. Übernimm Tickets, an denen du arbeitest (assignees [\"me\"], Status in_progress), und setze done mit Beleg-Link in der Beschreibung. Jedes Ticket hat eine Kurz-ID (#23df51, short_id), mit der du es in Nachrichten nennst und in tickets_update ansprichst. Große Aufgaben teilst du in Untertickets (tickets_create mit parent). Mit assets verknüpfst du ein Ticket mit Tabellen, Folien, Whiteboards oder Texten aus CollabHub (IDs oder Links). Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.",
   });
   ctx.agents.addTool({
     name: "tickets_list",
@@ -175,7 +175,7 @@ export function apply(ctx) {
   });
   ctx.agents.addTool({
     name: "tickets_create",
-    description: "Lege ein Ticket im Kanal an (Standard: diese Unterhaltung). parent: Kurz-ID (#abc123) oder id des übergeordneten Tickets. assignees: Namen oder \"me\". assets: verknüpfte Assets aus KI-CollabHub (Tabellen, Folien, Texte …).",
+    description: "Lege ein Ticket im Kanal an (Standard: diese Unterhaltung). parent: Kurz-ID (#abc123) oder id des übergeordneten Tickets. assignees: Namen oder \"me\". assets: verknüpfte Assets aus CollabHub (Tabellen, Folien, Texte …).",
     inputSchema: {
       type: "object",
       properties: { title: { type: "string" }, description: { type: "string" }, status: statusArg, assignees: { type: "array", items: { type: "string" } }, due: { type: "string", description: "YYYY-MM-DD" }, channel: { type: "string" }, parent: { type: "string" }, assets: assetsArg },

@@ -11,8 +11,8 @@ const R = {};
 const TITLE = `Tickets ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""}`;
 await p.goto(`http://localhost:5194/?plugin=tickets${dark ? "&dark=1" : ""}`);
 // 1. Verbinden (frischer Shim) oder direkt die Liste
-await p.getByText(/Mit KI-CollabHub verbinden|Noch keine Tickets|Tickets /).first().waitFor({ timeout: 30000 });
-if (await p.getByText("Mit KI-CollabHub verbinden").isVisible()) {
+await p.getByText(/Mit CollabHub verbinden|Noch keine Tickets|Tickets /).first().waitFor({ timeout: 30000 });
+if (await p.getByText("Mit CollabHub verbinden").isVisible()) {
   await p.screenshot({ path: out + "1-verbinden.png" });
   await p.getByRole("link", { name: /Im Browser verbinden/ }).click();
   const link = await p.evaluate(() => window.__opened.at(-1));
@@ -28,7 +28,7 @@ await p.getByRole("listbox", { name: "Kanäle" }).getByRole("option", { name: /i
 await p.getByLabel("Titel").fill(TITLE);
 await p.getByRole("button", { name: "Anlegen" }).click();
 await p.getByText("Live", { exact: true }).waitFor({ timeout: 30000 });
-R.storedIn = await p.getByText("Gespeichert in KI-CollabHub").isVisible();
+R.storedIn = await p.getByText("Gespeichert in CollabHub").isVisible();
 // Board mit den Ticket-Spalten (Felder vom Plugin eingerichtet)
 await p.locator('.db-col[data-opt="Abgebrochen"]').waitFor({ timeout: 10000 }).then(() => R.columns = true, () => R.columns = false);
 await p.screenshot({ path: out + "2b-board-leer.png" });

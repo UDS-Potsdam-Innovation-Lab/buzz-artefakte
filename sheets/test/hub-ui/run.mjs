@@ -11,8 +11,8 @@ const R = {};
 const TITLE = `Budget ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""}`;
 await p.goto(`http://localhost:5194/?${dark ? "dark=1" : ""}`);
 // 1. Erstes Mal: verbinden (bei einem frischen Shim), sonst direkt die Liste
-await p.getByText(/Mit KI-CollabHub verbinden|Noch keine Tabellen|Budget /).first().waitFor({ timeout: 30000 });
-if (await p.getByText("Mit KI-CollabHub verbinden").isVisible()) {
+await p.getByText(/Mit CollabHub verbinden|Noch keine Tabellen|Budget /).first().waitFor({ timeout: 30000 });
+if (await p.getByText("Mit CollabHub verbinden").isVisible()) {
   await p.screenshot({ path: out + "1-verbinden.png" });
   await p.getByRole("link", { name: /Im Browser verbinden/ }).click();
   const link = await p.evaluate(() => window.__opened.at(-1));
@@ -29,7 +29,7 @@ await p.getByLabel("Titel").fill(TITLE);
 await p.getByRole("button", { name: "Anlegen" }).click();
 await p.locator('td[data-k="A2"]').waitFor({ timeout: 30000 });
 await p.getByText("Live", { exact: true }).waitFor({ timeout: 15000 });
-R.storedIn = await p.getByText("Gespeichert in KI-CollabHub").isVisible();
+R.storedIn = await p.getByText("Gespeichert in CollabHub").isVisible();
 // Projekt des Kanals: verbinden (frischer Shim) oder anzeigen
 await p.getByText(/Kein Projekt\.|Projekt „/).first().waitFor({ timeout: 10000 });
 if (await p.getByText("Kein Projekt.").isVisible()) {

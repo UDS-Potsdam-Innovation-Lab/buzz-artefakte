@@ -6,7 +6,7 @@
 // (siehe collabhubManifest() unten; build.mjs schreibt das in dist/manifest.json).
 
 export const BASE = "https://collabhub.pansophia.de";
-export const STORED_IN = "Gespeichert in KI-CollabHub";
+export const STORED_IN = "Gespeichert in CollabHub";
 const ARTIFACT_KIND = 45010;
 const LOGIN_TAG = "collabhub.login";
 
@@ -16,7 +16,7 @@ const relayOf = (origin) => {
 };
 
 export class NeedsLink extends Error {
-  constructor(link) { super("Nostr-Schlüssel noch nicht mit KI-CollabHub verbunden"); this.link = link; }
+  constructor(link) { super("Nostr-Schlüssel noch nicht mit CollabHub verbunden"); this.link = link; }
 }
 
 // signer: (template) => Promise<signedEvent>. Für Menschen signiert configArtifactWriter.sign
@@ -50,13 +50,13 @@ export function createCollabHub({ host, getSession, base = BASE }) {
   async function login(signer) {
     if (!signer) throw new Error("Diese Buzz-Sitzung kann nicht signieren.");
     const ch = (await request("/api/nostr/challenge", { auth: false })).json;
-    if (!ch?.challenge) throw new Error("KI-CollabHub ist nicht erreichbar.");
+    if (!ch?.challenge) throw new Error("CollabHub ist nicht erreichbar.");
     const ev = await signer({
       kind: ARTIFACT_KIND,
       created_at: Math.floor(Date.now() / 1000),
       content: JSON.stringify({ challenge: ch.challenge, origin: ch.origin }),
       // NIP-AR-Umschlag: Buzz-Communities lehnen 45010 ohne ar, d, h, type (mit Punkt), title, op ab.
-      tags: [["ar", "1"], ["d", crypto.randomUUID()], ["type", LOGIN_TAG], ["title", "KI-CollabHub-Anmeldung"], ["op", "create"]],
+      tags: [["ar", "1"], ["d", crypto.randomUUID()], ["type", LOGIN_TAG], ["title", "CollabHub-Anmeldung"], ["op", "create"]],
     });
     const r = await request("/api/nostr/login", { method: "POST", body: { event: ev, secret: ch.secret }, auth: false });
     if (r.status === 403 && r.json?.link) throw new NeedsLink(r.json.link);
@@ -75,7 +75,7 @@ export function createCollabHub({ host, getSession, base = BASE }) {
     await ensure(signer);
     let r = await request(path, opts);
     if (r.status === 401) { token = null; await ensure(signer); r = await request(path, opts); }
-    if (r.status >= 400) throw new Error(r.json?.error || `KI-CollabHub antwortet mit ${r.status}`);
+    if (r.status >= 400) throw new Error(r.json?.error || `CollabHub antwortet mit ${r.status}`);
     return r.json;
   }
 
@@ -113,12 +113,12 @@ export function createCollabHub({ host, getSession, base = BASE }) {
       let r = await call();
       if (r.status === 401) { token = null; await ensure(signer); r = await call(); }
       // 401/403 kommen als OAuth-Fehler ({error, error_description}), nicht als JSON-RPC.
-      if (r.status === 401 || r.status === 403) throw new Error("KI-CollabHub nimmt den Zugang für Werkzeuge nicht an. Wahrscheinlich ist dieser Nostr-Schlüssel als Person statt als Agent verbunden: unter /agenten trennen und neu als Agent verbinden.");
+      if (r.status === 401 || r.status === 403) throw new Error("CollabHub nimmt den Zugang für Werkzeuge nicht an. Wahrscheinlich ist dieser Nostr-Schlüssel als Person statt als Agent verbunden: unter /agenten trennen und neu als Agent verbinden.");
       const body = String(r.body ?? "");
       const line = body.split("\n").find((l) => l.startsWith("data: ")) ?? body;
       let msg;
-      try { msg = JSON.parse(line.replace(/^data: /, "")); } catch { throw new Error(`KI-CollabHub antwortet unerwartet (${r.status}).`); }
-      if (msg.error) throw new Error(msg.error.message || msg.error_description || String(msg.error) || `KI-CollabHub-Fehler (${r.status})`);
+      try { msg = JSON.parse(line.replace(/^data: /, "")); } catch { throw new Error(`CollabHub antwortet unerwartet (${r.status}).`); }
+      if (msg.error) throw new Error(msg.error.message || msg.error_description || String(msg.error) || `CollabHub-Fehler (${r.status})`);
       const content = msg.result?.content ?? [];
       const text = content.filter((c) => c.type !== "image").map((c) => c.text ?? "").join("\n");
       if (msg.result?.isError) throw new Error(text || "Werkzeug fehlgeschlagen");

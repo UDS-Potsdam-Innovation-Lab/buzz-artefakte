@@ -26,8 +26,8 @@ const R = {};
 const TITLE = `Skizze ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""}`;
 const agent = (name, args) => p.evaluate(([n, a]) => window.__shim("/agent", { name: n, args: a }), [name, args]);
 await p.goto(`http://localhost:5194/?plugin=whiteboard${dark ? "&dark=1" : ""}`);
-await p.getByText(/Mit KI-CollabHub verbinden|Noch keine Whiteboards|Whiteboards/).first().waitFor({ timeout: 30000 });
-if (await p.getByText("Mit KI-CollabHub verbinden").isVisible()) {
+await p.getByText(/Mit CollabHub verbinden|Noch keine Whiteboards|Whiteboards/).first().waitFor({ timeout: 30000 });
+if (await p.getByText("Mit CollabHub verbinden").isVisible()) {
   await p.getByRole("link", { name: /Im Browser verbinden/ }).click();
   const link = await p.evaluate(() => window.__opened.at(-1));
   await p.evaluate((l) => window.__shim("/confirm", { link: l }), link);
@@ -41,7 +41,7 @@ await p.getByRole("button", { name: "Anlegen" }).click();
 await p.getByText("Live", { exact: true }).waitFor({ timeout: 30000 });
 await p.locator(".excalidraw").waitFor({ timeout: 30000 });
 await p.waitForTimeout(800);
-R.storedIn = await p.getByText("Gespeichert in KI-CollabHub").isVisible();
+R.storedIn = await p.getByText("Gespeichert in CollabHub").isVisible();
 R.theme = await p.locator(".excalidraw").evaluate((e) => (e.classList.contains("theme--dark") ? "dark" : "light"));
 // Ohne Excalidraw-Stil wären die Werkzeug-Symbole riesig
 R.styled = await p.locator(".excalidraw [data-testid=toolbar-rectangle]").first().evaluate((e) => e.getBoundingClientRect().width < 60).catch(() => false);
