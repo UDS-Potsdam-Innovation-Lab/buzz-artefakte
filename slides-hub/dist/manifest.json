@@ -1,7 +1,7 @@
 {
   "id": "uds.slides",
   "name": "Folien",
-  "description": "Präsentationen mit fertigen Vorlagen (FWU, Allgemein, Modern, Executive, Petrol) für Kanäle, gespeichert in CollabHub und live gemeinsam bearbeitet, auch von Agents. Präsentieren, PowerPoint- und PDF-Export.",
+  "description": "Präsentationen mit fertigen Vorlagen oder einer eigenen aus PowerPoint für Kanäle, gespeichert in CollabHub und live gemeinsam bearbeitet, auch von Agents. Präsentieren, PowerPoint- und PDF-Export.",
   "apiVersion": 1,
   "host": {
     "networkOrigins": [

@@ -8,7 +8,7 @@ const { presentonOptions } = await import(path.join(SRC, "web/presenton/build-op
 await buildHubPlugin(path.dirname(new URL(import.meta.url).pathname), {
   id: "uds.slides",
   name: "Folien",
-  description: "Präsentationen mit fertigen Vorlagen (FWU, Allgemein, Modern, Executive, Petrol) für Kanäle, gespeichert in CollabHub und live gemeinsam bearbeitet, auch von Agents. Präsentieren, PowerPoint- und PDF-Export.",
+  description: "Präsentationen mit fertigen Vorlagen oder einer eigenen aus PowerPoint für Kanäle, gespeichert in CollabHub und live gemeinsam bearbeitet, auch von Agents. Präsentieren, PowerPoint- und PDF-Export.",
 }, {
   plugins: presentonOptions.plugins,
   loader: { ".svg": "dataurl", ".png": "dataurl", ".tsx": "tsx", ".ts": "ts" },

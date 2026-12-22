@@ -21,7 +21,9 @@ await p.route("http://localhost:5194/?*", async (route) => {
   await route.fulfill({ response: r, body: html.replace("</head>", `<meta http-equiv="Content-Security-Policy" content="${CSP}"></head>`) });
 });
 
-
+// Bilder mit der echten Adresse kommen vom lokalen CollabHub
+const { base: lokal } = await (await fetch("http://localhost:5301/info", { method: "POST", body: "{}" })).json();
+await p.route("https://collabhub.pansophia.de/**", async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace("https://collabhub.pansophia.de", lokal) }) }));
 const R = {};
 const TITLE = `Präsentation ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""} ${Date.now() % 100000}`; // eindeutig, auch bei mehreren Läufen gegen denselben Shim
 const agent = (name, args) => p.evaluate(([n, a]) => window.__shim("/agent", { name: n, args: a }), [name, args]);
@@ -126,11 +128,49 @@ const jubi = async () => { await p.locator('summary[title="Herunterladen"]').cli
 R.logoDa = (await logo()) > 50; R.jubiAus = (await jubi()) === false; R.logoWeg = (await logo()) === 0;
 await p.screenshot({ path: out + "9-ohne-logo.png" });
 R.jubiAn = (await jubi()) === true; R.logoZurueck = (await logo()) > 50;
+// MUNDO-Bild einfügen: Suche, Vorschau (Base64 über den Host), Übernehmen mit Bildnachweis
+await thumbs.first().locator(".pres-thumb").click(); await p.waitForTimeout(500);
+await p.locator('.pres-ribbon [data-ins="image"]').click();
+await p.locator(".pres-mundo input").fill("Vulkan"); await p.keyboard.press("Enter");
+await p.locator("dialog img[src^='data:image/']").first().waitFor({ timeout: 15000 }).catch(() => {});
+const wieviele = () => p.locator("dialog [data-id] img").evaluateAll((l) => l.filter((i) => i.naturalWidth > 0 && i.src.startsWith("data:")).length);
+for (let i = 0; i < 20 && (await wieviele()) < 3; i++) await p.waitForTimeout(250);
+R.mundoVorschau = await wieviele();
+await p.screenshot({ path: out + "10-mundo.png" });
+await p.locator("dialog [data-id]").first().click();
+R.mundoBild = false;
+for (let i = 0; i < 20 && !R.mundoBild; i++) { await p.waitForTimeout(500); R.mundoBild = /\/media\//.test((await agent("read", { id: docId })).text || ""); }
+await p.waitForTimeout(1500); await p.screenshot({ path: out + "11-mundo-folie.png" });
+// Freie Elemente vom Agenten auf einer leeren Folie (vor der eigenen Vorlage: der lokale Server schriebe sonst seine eigene Bildadresse hinein)
+const frei = await agent("presenton_edit", { id: docId, ops: [{ op: "insert", layout: "leer", elemente: [{ art: "rechteck", x: 100, y: 100, b: 400, h: 200 }, { art: "text", x: 120, y: 150, b: 360, h: 60, text: "Frei" }] }] });
+R.frei = frei.isError ? frei.text : true;
+await thumbs.last().locator(".pres-thumb").click(); await p.waitForTimeout(1500);
+await p.screenshot({ path: out + "14-frei.png" });
+// Eigene Vorlage aus einer großen PowerPoint-Datei (über 1 MiB): wird vor dem Senden verkleinert
+const { datei } = await import(process.env.ARTEFAKTE_DIR + "/slides-hub/test/pptx-datei.mjs");
+await p.locator('.pres-ribbon [data-act="vorlagen"]').click();
+const vd = p.locator(".pres-vorlagen"), gross = datei();
+R.pptxBytes = gross.length;
+await vd.locator("[data-datei]").setInputFiles({ name: "Schule Musterstadt.pptx", mimeType: "application/octet-stream", buffer: gross });
+await vd.getByRole("button", { name: "Speichern und verwenden" }).waitFor({ timeout: 40000 });
+R.hauptfarbe = await vd.getByLabel("Hauptfarbe").inputValue();
+await p.waitForTimeout(4000);
+R.vlBilder = await vd.locator(".pres-vl-bilder img:not([hidden])").count();
+R.vlLogo = await vd.locator(".pres-vl-logos img").first().evaluate((i) => i.naturalWidth > 0).catch(() => false);
+await p.screenshot({ path: out + "12-vorlage.png" });
+await vd.getByLabel("Name", { exact: true }).fill(`Schule ${TITLE}`);
+await vd.getByRole("button", { name: "Speichern und verwenden" }).click();
+await vd.waitFor({ state: "detached", timeout: 20000 });
+await p.waitForTimeout(3000);
+R.eigen = /^eigen-/.test(JSON.parse((await agent("read", { id: docId })).text || "{}").vorlage ?? "");
+R.eigenName = (await p.locator("#pres-tpl option:checked").textContent()) === `Schule ${TITLE}`;
+await p.screenshot({ path: out + "13-eigen.png" });
 // PowerPoint-Export (Download landet in Buzz im Ordner Downloads; kein Druckfenster)
 await p.locator('summary[title="Herunterladen"]').click();
-const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.locator("#pres-pptx").click()]);
+if (process.env.DEBUG) console.log(R, [...new Set(errs)], csp);
+const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 25000 }), p.locator("#pres-pptx").click()]);
 R.download = dl.suggestedFilename(); R.downloadIsTitle = R.download.normalize("NFC") === `${TITLE}.pptx`; // WebKit liefert den Namen in NFD
 R.serverSlides = (JSON.parse((await agent("read", { id: docId })).text || "{}").folien ?? []).length;
 await p.screenshot({ path: out + "5-ende.png" });
-console.log(JSON.stringify({ R, errs, csp }, null, 1));
+console.log(JSON.stringify({ R, errs: [...new Set(errs)], csp }, null, 1));
 await b.close();
