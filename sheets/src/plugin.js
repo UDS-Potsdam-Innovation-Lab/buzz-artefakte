@@ -26,7 +26,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: `Tabellen (wie Excel) gehören zu einem Kanal und liegen in CollabHub. Werkzeuge sheet_*: anlegen, lesen, Zellen setzen (Werte oder Formeln wie =SUMME(A1:A5)), Auswahl-Spalten mit festen Werten festlegen (sheet_select, z. B. Status oder Priorität), neben dem Chat öffnen. Nach dem Anlegen den Titel nennen und sheet_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
+    text: `Tabellen (wie Excel) gehören zu einem Kanal und liegen in CollabHub. Werkzeuge sheet_*: anlegen, lesen, Zellen setzen (Werte oder Formeln wie =SUMME(A1:A5)), Auswahl-Spalten mit festen Werten festlegen (sheet_select, z. B. Status oder Priorität), Zellen oder Zeilen je nach Wert einfärben (sheet_format, z. B. überfällig rot), neben dem Chat öffnen. Nach dem Anlegen den Titel nennen und sheet_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
   });
   ctx.agents.addTool({
     name: "sheet_list",
@@ -74,6 +74,26 @@ export function apply(ctx) {
     call: (client, context, args) => asAgent(client, context, args, (hub, signer) => {
       const { channel: _channel, ...rest } = args;
       return hub.tool(signer, "sheet_select", { ...rest, id: need(args, "id") });
+    }),
+  });
+  const text = { type: "string" };
+  ctx.agents.addTool({
+    name: "sheet_format",
+    description: "Bedingte Formatierung einer Tabelle: färbt Zellen je nach Wert ein (z. B. überfällige Termine rot) oder mit whole_row_by die ganze Zeile. Die erste passende Regel gilt. Ohne range, condition, rule_id und remove: zeigt die Regeln mit ihren IDs.",
+    inputSchema: { type: "object", properties: {
+      id: text, channel: text,
+      rule_id: { ...text, description: "ändern/entfernen: ID einer bestehenden Regel" }, remove: { type: "boolean" },
+      range: { ...text, description: "ohne Kopfzeile, z. B. B2:B20; B2:B gilt bis zum Ende und wächst mit; A2:D mit whole_row_by" },
+      condition: { ...text, enum: ["gt", "ge", "lt", "le", "between", "eq", "ne", "contains", "lacks", "starts", "before", "after", "empty", "filled", "duplicate", "formula"], description: "gt größer, ge größer/gleich, lt kleiner, le kleiner/gleich, between zwischen, eq gleich, ne ungleich, contains enthält, lacks enthält nicht, starts beginnt mit, before/after Datum vor/nach, empty leer, filled nicht leer, duplicate mehrfach, formula eigene Formel" },
+      value: { ...text, description: "Zahl, Text, Datum (31.01.2027, heute, heute+7) oder Formel wie =$D$1; bei formula die Formel für die erste Zelle des Bereichs, z. B. =B2>C2" },
+      value2: { ...text, description: "between: zweiter Wert" },
+      whole_row_by: { ...text, description: "Spalte wie C: ihr Wert färbt die ganze Zeile von range" },
+      color: { ...text, enum: ["grün", "blau", "orange", "violett", "grau", "gelb", "türkis", "rot"] }, bold: { type: "boolean" },
+      position: { type: "integer", minimum: 1, description: "Platz in der Reihenfolge, 1 = zuerst" },
+    }, required: ["id"], additionalProperties: false },
+    call: (client, context, args) => asAgent(client, context, args, (hub, signer) => {
+      const { channel: _channel, ...rest } = args;
+      return hub.tool(signer, "sheet_format", { ...rest, id: need(args, "id") });
     }),
   });
   ctx.agents.addTool({

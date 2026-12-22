@@ -89,6 +89,19 @@ R.select = await p.locator('td[data-k="F2"] .db-chip').textContent({ timeout: 50
 await p.locator('td[data-k="F3"]').click(); await p.keyboard.type("erl"); await p.keyboard.press("Enter");
 R.selectTyped = await p.locator('td[data-k="F3"] .db-chip').textContent({ timeout: 5000 }).catch(() => null);
 R.selectAgent = (await p.evaluate((did) => window.__shim("/agent", { name: "sheet_set", args: { id: did, cells: { F4: "Quatsch" } } }), m?.[1])).isError;
+// 5d. Bedingte Formatierung: Regel anlegen, Entwurf sofort sichtbar, Farbe kommt im Schatten-DOM an
+await p.locator('td[data-k="B3"]').click();
+await p.getByRole("button", { name: "Bedingte Formatierung", exact: true }).click();
+const fmt = p.locator("#fmtpanel");
+await fmt.getByLabel("Bedingung").selectOption("gt");
+await fmt.getByLabel("Vergleichswert").pressSequentially("500");
+R.fmtTyped = await fmt.getByLabel("Vergleichswert").inputValue();
+await p.screenshot({ path: out + "5d-bedingt.png" });
+await fmt.getByRole("button", { name: "Speichern" }).click();
+R.fmtList = await fmt.getByRole("listitem").count();
+R.fmtColor = await p.locator('td[data-cf="7"]').first().evaluate((td) => getComputedStyle(td).backgroundImage, null, { timeout: 5000 }).catch(() => null);
+await p.screenshot({ path: out + "5e-bedingt-liste.png" });
+await fmt.getByRole("button", { name: "Bedingte Formatierung schließen" }).click();
 // 6. Lösen (eigenes Fenster) und Vollbild
 await p.getByRole("link", { name: /Lösen/ }).click();
 R.detach = await p.evaluate(() => window.__opened.at(-1));
