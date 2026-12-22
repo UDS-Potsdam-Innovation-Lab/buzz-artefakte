@@ -27,3 +27,9 @@ SHOTS_DIR=/tmp/shots node .hubsheetstest-run.mjs webkit narrow
 ```
 
 Argumente einzeln übergeben (nicht als ein String). Ausgabe: JSON mit den Prüfungen (`R`) und `errs` (muss leer sein).
+
+## PDF-Knopf
+
+`pdf-shim.mjs` startet statt `shim.mjs` zusätzlich den PDF-Dienst aus dem CollabHub-Checkout. `pdf.mjs` (nach
+`<buzz-app>/.hubsheetstest-pdf.mjs` kopieren) lädt in Tabellen, Tickets und Whiteboards ein PDF und prüft die Fehlermeldung.
+Die CSP-Meldungen zu Excalidraw-Schriften sind bekannt und harmlos.

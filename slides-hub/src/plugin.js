@@ -28,7 +28,7 @@ const SLIDE = {
 
 export function apply(ctx) {
   const { ownerHub, owner, asAgent, need, reply, targetOf, open } = hubPlugin(ctx, {
-    toolPrefix: "slides",
+    toolPrefix: "slides", pdf: false, // PowerPoint und PDF stehen im Editor
     kind: KIND, title: "Folien", noun: "Präsentation", icon: ICON, placeholder: "Neue Präsentation",
     intro: `Präsentationen gehören zu einem Kanal: Wer im Kanal ist, kann sie live bearbeiten und präsentieren, auch Agents. Fertige Vorlagen (FWU, Allgemein, Modern, Executive, Petrol). ${STORED_IN}.`,
     // Editor erst beim Öffnen laden; das Presenton-Bündel lädt CollabHub selbst nach

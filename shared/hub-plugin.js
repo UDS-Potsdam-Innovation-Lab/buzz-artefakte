@@ -218,11 +218,26 @@ export function hubPlugin(ctx, o) {
       return () => { alive = false; unTheme(); conn?.provider.destroy(); };
     }, [channel, id]);
     const name = meta?.title || o.noun;
+    // PDF entsteht auf dem Server; Präsentationen bringen den Export im Editor mit (o.pdf: false)
+    const [pdfRuns, setPdfRuns] = React.useState(false);
+    const savePdf = async () => {
+      if (pdfRuns) return;
+      setPdfRuns(true); setStatus("PDF wird erstellt …");
+      try {
+        const { name: file, blob } = await ownerHub.pdf(owner(), id);
+        const url = URL.createObjectURL(blob), a = document.createElement("a");
+        a.href = url; a.download = file; document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        setStatus(`PDF gespeichert: ${file}`);
+      } catch (e) { setStatus("PDF nicht erstellt: " + (e?.message ?? e)); }
+      finally { setPdfRuns(false); }
+    };
     return h(onBack ? kit.Panel : kit.Plain, { ref: frame, label: name, full: fs.full },
       h(kit.Header, { title: name, icon: onBack ? o.icon : undefined, onBack: onBack && !fs.full ? onBack : undefined, backLabel: `Zurück zu ${o.title}`, status,
         actions: h("span", { style: { display: "flex", gap: "4px", alignItems: "center" } },
           h(Faces, { list: here }),
           meta ? h(Btn, { variant: cOpen ? "subtle" : "ghost", onClick: () => toggleComments.current?.(), title: "Kommentare (auch als Auftrag an einen Agenten)", "aria-pressed": cOpen }, ccount ? `Kommentare (${ccount})` : "Kommentare") : null,
+          meta && o.pdf !== false ? h(Btn, { variant: "ghost", onClick: savePdf, disabled: pdfRuns, title: "Als PDF herunterladen" }, "PDF") : null,
           meta ? h(ExtLink, { href: meta.url, look: "ghost", title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
           fs.button) }),
       h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)", display: "grid", gap: "4px" } }, h(StoredIn, { url: meta?.url }), meta ? h(ProjectLine, { channel }) : null),

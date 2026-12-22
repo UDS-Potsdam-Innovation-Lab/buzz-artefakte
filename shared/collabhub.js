@@ -37,11 +37,11 @@ export function createCollabHub({ host, getSession, base = BASE }) {
   let token = null;
   let pending = null;
 
-  async function request(path, { method = "GET", body, auth = true } = {}) {
+  async function request(path, { method = "GET", body, auth = true, timeoutMs = 20_000 } = {}) {
     const headers = { accept: "application/json" };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (auth && token) headers.authorization = "Bearer " + token;
-    const r = await host.request({ url: base + path, method, headers, body: body === undefined ? undefined : JSON.stringify(body), timeoutMs: 20_000 });
+    const r = await host.request({ url: base + path, method, headers, body: body === undefined ? undefined : JSON.stringify(body), timeoutMs });
     let json = null;
     try { json = JSON.parse(r.body); } catch { /* kein JSON */ }
     return { status: r.status, json };
@@ -99,6 +99,12 @@ export function createCollabHub({ host, getSession, base = BASE }) {
       await ensure(signer);
       const r = await host.request({ url: `${base}/d/${docId}/thumb.svg`, headers: { authorization: "Bearer " + token }, timeoutMs: 15_000 });
       return r.status === 200 ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(r.body) : null;
+    },
+    // Fertiges PDF vom Server: { name, blob }. Kommt als JSON mit Base64 (Buzz: höchstens 16 MiB je Antwort)
+    async pdf(signer, docId) {
+      const r = await api(signer, `/api/buzz/docs/${docId}/export.pdf`, { timeoutMs: 175_000 });
+      if (typeof r?.data !== "string") throw new Error("CollabHub hat kein PDF geliefert.");
+      return { name: r.name || "Export.pdf", blob: new Blob([Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0))], { type: "application/pdf" }) };
     },
     // Werkzeug von CollabHub (MCP) aufrufen, für Agenten-Werkzeuge der Plugins
     async tool(signer, name, args) {
