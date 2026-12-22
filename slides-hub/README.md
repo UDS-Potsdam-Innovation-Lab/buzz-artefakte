@@ -25,4 +25,7 @@ UI: wie `sheets/test/hub-ui` (Shim + Vite im Buzz-Checkout), Seite mit `?plugin=
 `test/hub-ui/run.mjs` nach `<buzz-app>/.hubslidestest-run.mjs` kopieren und mit `webkit`, `webkit dark`, `chromium`, `webkit narrow` laufen lassen.
 Prüft mit Buzz-CSP: Anlegen, Agent-Folien kommen live an, Vorlage FWU, Präsentieren, PowerPoint-Download (kein Druckfenster in Buzz).
 
+Anwesenheit: Gesichter im Kopf und je Folie sowie die weiche Sperre kommen aus der flüchtigen Awareness von CollabHub (ab 0.40.0), gespeichert wird nichts.
+`run.mjs` prüft das mit einer zweiten Person im Browser.
+
 Hinweis: Buzz lädt keine Webfonts in Plugins (CSP); Rethink Sans erscheint im Plugin nur, wenn sie auf dem Rechner installiert ist, sonst Systemschrift. Im PowerPoint-Export und in CollabHub im Browser ist sie gesetzt.

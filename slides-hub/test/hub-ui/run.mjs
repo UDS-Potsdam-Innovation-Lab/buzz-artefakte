@@ -81,6 +81,26 @@ if (R.editor) {
 const read2 = (await agent("read", { id: docId })).text || "";
 R.textSaved = read2.includes("Hallo aus Buzz");
 await p.screenshot({ path: out + "3-text.png" });
+// Zweite Person im Browser (CollabHub): Gesicht im Kopf und an der Folie, weiche Sperre in beide Richtungen
+const peer = await p.evaluate((id) => window.__shim("/peer", { id, name: "Mia Sommer" }), docId);
+const m = await (await b.newContext()).newPage();
+await m.goto(peer.link); await m.getByRole("button", { name: "Anmelden" }).click(); await m.waitForURL((u) => u.pathname === "/los" || u.pathname === "/");
+await m.goto(peer.url); await m.locator(".pres-stage[data-ready] canvas").first().waitFor({ timeout: 30000 });
+const shows = (l) => l.waitFor({ timeout: 10000 }).then(() => true, () => false), gone = (l) => l.waitFor({ state: "hidden", timeout: 10000 }).then(() => true, () => false);
+await thumbs.nth(1).locator(".pres-thumb").click(); await m.locator(".pres-ri .pres-thumb").nth(1).click();
+R.faceHead = await p.locator("[data-faces]").getAttribute("aria-label", { timeout: 10000 }).catch(() => null);
+R.faceSlide = await shows(thumbs.nth(1).locator('.pres-faces .av[title="Mia Sommer"]'));
+R.noLockViewing = await p.locator("#pres-lock").isHidden();
+await m.fill("#pres-notes", "Notiz von Mia");
+R.lockInBuzz = await shows(p.locator("#pres-lock").getByText("Mia Sommer"));
+await p.waitForTimeout(600); await p.screenshot({ path: out + "6-sperre.png" });
+await p.getByRole("button", { name: "Trotzdem bearbeiten" }).click();
+R.unlocked = await gone(p.locator("#pres-lock"));
+await thumbs.first().locator(".pres-thumb").click(); await p.fill("#pres-notes", "Notiz aus Buzz");
+await m.locator(".pres-ri .pres-thumb").first().click();
+R.lockInBrowser = await shows(m.locator("#pres-lock"));
+await m.context().close();
+R.faceGone = await gone(p.locator("[data-faces]"));
 // Präsentieren und zurück
 await p.locator("#pres-present").click();
 await p.locator(".pres-show .pres-slideimg").waitFor({ timeout: 20000 });

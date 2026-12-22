@@ -6,6 +6,7 @@ import { createCollabHub, ownerSigner, agentSigner, NeedsLink, STORED_IN } from 
 import { bridgeConnect } from "./bridge-provider.js";
 import HUB_CSS from "collabhub-web/app.css";
 import { commentsHtml, mountComments } from "collabhub-web/comments.js";
+import { people } from "collabhub-web/core.js";
 
 // CollabHub-Stil im Schatten-DOM: Variablen von :root auf :host, Schriften von Buzz übernehmen.
 // Buzz schaltet Dunkel selbst (nicht per Systemeinstellung): Dunkel-Blöcke werden zu :host(.dark).
@@ -144,6 +145,16 @@ export function hubPlugin(ctx, o) {
     return [state, check];
   }
 
+  // Wer außer mir gerade da ist (flüchtig, aus der Awareness von CollabHub)
+  function Faces({ list }) {
+    if (!list.length) return null;
+    const say = (p) => p.name + (p.kind === "agent" ? " (Agent)" : "");
+    return h("span", { role: "img", "aria-label": "Gerade hier: " + list.map(say).join(", "), title: "Gerade hier: " + list.map(say).join(", "), style: { display: "inline-flex", alignItems: "center", paddingLeft: "6px", marginRight: "4px" }, "data-faces": list.length },
+      list.slice(0, 4).map((p, i) => h("span", { key: i, "aria-hidden": true, style: { display: "inline-grid", placeItems: "center", width: "24px", height: "24px", marginLeft: "-6px", borderRadius: p.kind === "agent" ? "7px" : "50%", background: /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : "#64748b", color: "#fff", fontSize: "10px", fontWeight: 600, border: "2px solid var(--surface-base)" } },
+        p.kind === "agent" ? "✦" : String(p.name).split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase())),
+      list.length > 4 ? h("span", { "aria-hidden": true, className: "text-body-sm", style: { marginLeft: "3px" } }, "+" + (list.length - 4)) : null);
+  }
+
   // Der CollabHub-Editor in einem Schatten-DOM, live über die Brücke
   function HubView({ channel, id, onBack }) {
     const frame = React.useRef(null);
@@ -152,6 +163,7 @@ export function hubPlugin(ctx, o) {
     const [meta, setMeta] = React.useState(null);
     const [ccount, setCcount] = React.useState(0);
     const [cOpen, setCOpen] = React.useState(false);
+    const [here, setHere] = React.useState([]);
     const toggleComments = React.useRef(null);
     const fs = kit.useFullscreen(frame, host);
     React.useEffect(() => {
@@ -169,14 +181,19 @@ export function hubPlugin(ctx, o) {
           void ownerHub.syncMembers(signer, channel).catch(() => {});
           const root = host.current.shadowRoot ?? host.current.attachShadow({ mode: "open" });
           root.innerHTML = `<style>${SHADOW_CSS}</style><div class="hub-tools" role="toolbar" aria-label="${o.noun}"></div><div class="hub-body"><div class="hub-work"></div><aside class="side hub-side" aria-label="Kommentare" hidden>${commentsHtml()}</aside></div>`;
-          conn = bridgeConnect(ownerHub, signer, id, { name: me.name, color: "#0e7a57", id: "buzz" }, (st, why) => {
+          // id und Farbe aus CollabHub: dieselbe Person im Browser und in Buzz zählt als eine
+          const self = { name: me.name, color: me.color || "#0e7a57", id: me.id || "buzz" };
+          conn = bridgeConnect(ownerHub, signer, id, self, (st, why) => {
             if (!alive) return;
             setStatus(st === "synced" ? "Live" : st === "open" ? "Lädt …" : "Getrennt" + (why ? ": " + why : ""));
           });
+          const showPeople = () => { if (alive) setHere(people(conn.awareness, conn.ydoc.clientID).filter((p) => !p.self && p.id !== self.id)); };
+          conn.awareness.on("change", showPeople);
           const view = {
             conn, work: root.querySelector(".hub-work"), tools: root.querySelector(".hub-tools"),
-            cfg: { docId: id, kind: o.kind, title: m.title, base: ownerHub.base, embed: true, buzz: true, me: { name: me.name, color: "#0e7a57" }, ...((typeof o.cfg === "function" ? o.cfg({ id, signer, hub: ownerHub, channel }) : o.cfg) ?? {}) },
-            onPresence() {},
+            cfg: { docId: id, kind: o.kind, title: m.title, base: ownerHub.base, embed: true, buzz: true, me: self, ...((typeof o.cfg === "function" ? o.cfg({ id, signer, hub: ownerHub, channel }) : o.cfg) ?? {}) },
+            // wie core.js in CollabHub: Rückruf mit allen, die gerade da sind
+            onPresence(fn) { const run = () => fn(people(conn.awareness, conn.ydoc.clientID)); conn.awareness.on("change", run); run(); },
             // wie core.js in CollabHub: Ansicht nach dem Einhängen setzen (o.view, z. B. "board")
             initView() { if (o.view) view.onView?.(o.view); },
           };
@@ -203,7 +220,8 @@ export function hubPlugin(ctx, o) {
     const name = meta?.title || o.noun;
     return h(onBack ? kit.Panel : kit.Plain, { ref: frame, label: name, full: fs.full },
       h(kit.Header, { title: name, icon: onBack ? o.icon : undefined, onBack: onBack && !fs.full ? onBack : undefined, backLabel: `Zurück zu ${o.title}`, status,
-        actions: h("span", { style: { display: "flex", gap: "4px" } },
+        actions: h("span", { style: { display: "flex", gap: "4px", alignItems: "center" } },
+          h(Faces, { list: here }),
           meta ? h(Btn, { variant: cOpen ? "subtle" : "ghost", onClick: () => toggleComments.current?.(), title: "Kommentare (auch als Auftrag an einen Agenten)", "aria-pressed": cOpen }, ccount ? `Kommentare (${ccount})` : "Kommentare") : null,
           meta ? h(ExtLink, { href: meta.url, look: "ghost", title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
           fs.button) }),

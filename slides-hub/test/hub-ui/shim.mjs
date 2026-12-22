@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 const SRC = process.env.COLLABHUB_SRC, ART = process.env.ARTEFAKTE_DIR
 const { WebSocketServer } = await import(SRC + '/node_modules/ws/wrapper.mjs')
 const { schnorr } = await import(ART + '/sheets/node_modules/@noble/curves/secp256k1.js')
-const { startServer, session, mcpClient } = await import(SRC + '/test/helpers.mjs')
+const { startServer, session, mcpClient, loginLink } = await import(SRC + '/test/helpers.mjs')
 const { collabhubManifest } = await import(ART + '/shared/collabhub.js')
 const srv = await startServer()
 const web = await session(srv)
@@ -29,6 +29,8 @@ const server = http.createServer(async (req, res) => {
     else if (req.url === '/sign') {
       const ev = { ...j, pubkey }; ev.id = crypto.createHash('sha256').update(JSON.stringify([0, pubkey, ev.created_at, ev.kind, ev.tags, ev.content])).digest('hex'); ev.sig = hex(schnorr.sign(Buffer.from(ev.id, 'hex'), sk)); out = ev
     } else if (req.url === '/confirm') { const r = await web.form('/nostr/verbinden', { r: new URL(j.link).searchParams.get('r'), als: 'ich' }); out = { status: r.status } }
+    // zweite Person im Browser: Dokument fürs Team freigeben, Login-Link für sie
+    else if (req.url === '/peer') { await web.form(`/d/${j.id}/settings`, { team: '1' }); out = { link: await loginLink(srv.base, j.name), url: `${srv.base}/d/${j.id}` } }
     else if (req.url === '/agent') out = await agent(j.name, j.args)
     else { res.writeHead(404, cors); return res.end() }
   } catch (e) { out = { error: String(e) } }
