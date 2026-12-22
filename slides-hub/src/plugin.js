@@ -59,7 +59,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: `Folien (Präsentationen mit fertigen Vorlagen) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge slides_*: Vorlagen und Layouts ansehen (slides_templates), auflisten, anlegen (slides_create mit template und slides [{layout, content, notes}]), lesen, ändern (slides_edit: set/insert/delete/move, Layout wechseln), Vorlage wechseln (slides_template), neben dem Chat öffnen. Vorlagen: ${TEMPLATES}; für FWU-Decks template „fwu“. Vor dem Anlegen slides_templates mit template lesen und alle Textfelder füllen (sonst bleibt Beispieltext), Längen einhalten, Icons sind Phosphor-Namen. Eine Aussage pro Folie, Details in notes. Präsentieren und Export (PowerPoint, PDF) machen die Menschen in der Oberfläche. Nach dem Anlegen den Titel nennen und slides_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
+    text: `Folien (Präsentationen mit fertigen Vorlagen) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge slides_*: Vorlagen und Layouts ansehen (slides_templates), auflisten, anlegen (slides_create mit template und slides [{layout, content, notes}]), lesen, ändern (slides_edit: set/insert/delete/move, Layout wechseln), Vorlage wechseln (slides_template), neben dem Chat öffnen. Vorlagen: ${TEMPLATES}; für FWU-Decks template „fwu“. Vor dem Anlegen slides_templates mit template lesen und alle Textfelder füllen (sonst bleibt Beispieltext; bei fwu das Feld datum weglassen, dort steht dann immer der heutige Tag), Längen einhalten, Icons sind Phosphor-Namen. Eine Aussage pro Folie, Details in notes. Klassifizierung je Präsentation mit slides_edit und klasse (oeffentlich, intern, vertraulich, streng), nur wenn ein Mensch die Stufe nennt. Präsentieren und Export (PowerPoint, PDF) machen die Menschen in der Oberfläche. Nach dem Anlegen den Titel nennen und slides_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
   });
   ctx.agents.addTool({
     name: "slides_templates",
@@ -109,13 +109,14 @@ export function apply(ctx) {
     description: 'Präsentation ändern, nacheinander (Folien über nr ab 1 oder id): {op:"set", nr|id, content?, layout?, notes?, hidden?} ändert nur angegebene Felder (layout wechselt das Layout, Inhalt zieht mit; besser vollständigen content im neuen Layout mitgeben); {op:"insert", nr?, layout, content, notes?} fügt vor nr ein (ohne nr ans Ende); {op:"delete", nr|id}; {op:"move", nr|id, to}. Alles oder nichts, erscheint live bei allen.',
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" }, channel: { type: "string" }, ops: { type: "array", items: { type: "object" } } },
-      required: ["id", "ops"], additionalProperties: false,
+      properties: { id: { type: "string" }, channel: { type: "string" }, ops: { type: "array", items: { type: "object" } },
+        klasse: { type: "string", enum: ["", "oeffentlich", "intern", "vertraulich", "streng"], description: "Klassifizierung der ganzen Präsentation, steht auf jeder Folie; leer = keine" } },
+      required: ["id"], additionalProperties: false,
     },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer) => {
       const ops = Array.isArray(args.ops) ? args.ops : [];
-      if (!ops.length) throw new Error("ops ist leer.");
-      return reply(await tool(hub, signer, "presenton_edit", { id: need(args, "id"), ops }));
+      if (!ops.length && args.klasse === undefined) throw new Error("ops oder klasse angeben.");
+      return reply(await tool(hub, signer, "presenton_edit", { id: need(args, "id"), ops, ...(args.klasse === undefined ? {} : { klasse: args.klasse }) }));
     }),
   });
   ctx.agents.addTool({

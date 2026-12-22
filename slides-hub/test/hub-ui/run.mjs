@@ -110,6 +110,15 @@ await p.screenshot({ path: out + "4-praesentieren.png" });
 await p.keyboard.press("Escape");
 await p.waitForTimeout(500);
 R.presentClosed = (await p.locator(".pres-show").count()) === 0;
+// Klassifizierung: Dialog im Schatten-DOM, Marke auf der Folie
+await p.locator('summary[title="Herunterladen"], [aria-label="Weitere Aktionen"]').first().click();
+await p.locator("#pres-klasse").click();
+const kd = p.locator("dialog.klasse-dlg"); await kd.getByRole("radio", { name: /^Vertraulich/ }).check();
+await p.screenshot({ path: out + "7-klasse.png" });
+await kd.getByRole("button", { name: "Übernehmen" }).click();
+R.klasse = await p.locator(".pres-stage .klasse-marke").textContent();
+await p.waitForTimeout(800);
+R.klasseServer = JSON.parse((await agent("read", { id: docId })).text || "{}").klassifizierung;
 // PowerPoint-Export (Download landet in Buzz im Ordner Downloads; kein Druckfenster)
 await p.locator('summary[title="Herunterladen"]').click();
 const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 60000 }), p.locator("#pres-pptx").click()]);

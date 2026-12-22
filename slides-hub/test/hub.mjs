@@ -64,6 +64,7 @@ assert.equal((await call('slides_get', { id: d.id })).folien.length, 1)
 // ändern, Layout wechseln, Vorlage wechseln, Liste
 const e = await call('slides_edit', { id: c.id, ops: [{ op: 'set', nr: 3, content: { inhalt: { titel: 'Unsere Ziele' } } }, { op: 'insert', layout: 'abschluss' }, { op: 'set', nr: 2, layout: 'plakativ' }] })
 assert.equal(e.folien.length, 4); assert.equal(e.folien[1].layout, 'plakativ'); assert.match(JSON.stringify(e.folien[2]), /Unsere Ziele/)
+assert.equal((await call('slides_edit', { id: c.id, klasse: 'intern' })).klassifizierung, 'intern')
 const t = await call('slides_template', { id: c.id, template: 'petrol' })
 assert.equal(t.vorlage, 'petrol')
 assert.equal((await call('slides_list', {})).length, 2)
