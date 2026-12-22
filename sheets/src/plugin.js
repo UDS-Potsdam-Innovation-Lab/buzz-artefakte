@@ -26,7 +26,7 @@ export function apply(ctx) {
 
   ctx.agents.addInstructions({
     id: "usage",
-    text: `Tabellen (wie Excel) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge sheet_*: anlegen, lesen, Zellen setzen (Werte oder Formeln wie =SUMME(A1:A5)), neben dem Chat öffnen. Nach dem Anlegen den Titel nennen und sheet_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
+    text: `Tabellen (wie Excel) gehören zu einem Kanal und liegen in KI-CollabHub. Werkzeuge sheet_*: anlegen, lesen, Zellen setzen (Werte oder Formeln wie =SUMME(A1:A5)), Auswahl-Spalten mit festen Werten festlegen (sheet_select, z. B. Status oder Priorität), neben dem Chat öffnen. Nach dem Anlegen den Titel nennen und sheet_open aufrufen. Beim ersten Mal kann ein Werkzeug einen Link zum Verbinden liefern: gib ihn deiner Person.`,
   });
   ctx.agents.addTool({
     name: "sheet_list",
@@ -37,12 +37,18 @@ export function apply(ctx) {
   });
   ctx.agents.addTool({
     name: "sheet_create",
-    description: "Lege eine Tabelle im Kanal an (Standard: diese Unterhaltung). Optional rows: Zeilen ab A1, z. B. [[\"Name\",\"Betrag\"],[\"Miete\",\"900\"],[\"Summe\",\"=SUMME(B2:B2)\"]]. Liefert id und Link.",
-    inputSchema: { type: "object", properties: { title: { type: "string" }, channel: { type: "string" }, rows: { type: "array", items: { type: "array", items: {} } } }, required: ["title"], additionalProperties: false },
+    description: "Lege eine Tabelle im Kanal an (Standard: diese Unterhaltung). Optional rows: Zeilen ab A1, z. B. [[\"Name\",\"Betrag\"],[\"Miete\",\"900\"],[\"Summe\",\"=SUMME(B2:B2)\"]]. Optional auswahl: Spalten mit festen Werten ab Zeile 2, z. B. {\"C\":[\"Offen\",\"In Arbeit\",\"Erledigt\"]}. Liefert id und Link.",
+    inputSchema: { type: "object", properties: { title: { type: "string" }, channel: { type: "string" }, rows: { type: "array", items: { type: "array", items: {} } }, auswahl: { type: "object", additionalProperties: { type: "array", items: { type: "string" } } } }, required: ["title"], additionalProperties: false },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer, channel) => {
       const d = await hub.create(signer, channel, KIND, need(args, "title"));
       if (args.rows?.length) await hub.tool(signer, "sheet_set", { id: d.id, cells: rowsToCells(args.rows) });
-      return reply({ id: d.id, title: d.title, channel, url: d.url, target: targetOf(channel, d.id) });
+      // Nach den Zellen: unpassende Werte bleiben dann stehen und werden gemeldet, statt das Anlegen abzubrechen
+      const hinweise = [];
+      for (const [column, options] of Object.entries(args.auswahl ?? {})) {
+        try { const r = JSON.parse(await hub.tool(signer, "sheet_select", { id: d.id, column, options })); if (r.hinweis) hinweise.push(r.hinweis); }
+        catch (e) { hinweise.push(`Auswahl in Spalte ${column} nicht angelegt: ${e?.message ?? e}`); }
+      }
+      return reply({ id: d.id, title: d.title, channel, url: d.url, target: targetOf(channel, d.id), ...(hinweise.length ? { hinweise } : {}) });
     }),
   });
   ctx.agents.addTool({
@@ -53,12 +59,21 @@ export function apply(ctx) {
   });
   ctx.agents.addTool({
     name: "sheet_set_cells",
-    description: "Setze Zellen einer Tabelle: cells {\"A1\":\"Wert\",\"B3\":\"=A1*2\"} oder rows (Zeilen) ab start (Standard A1). Leerer Wert löscht die Zelle. Erscheint live bei allen, die die Tabelle offen haben.",
+    description: "Setze Zellen einer Tabelle: cells {\"A1\":\"Wert\",\"B3\":\"=A1*2\"} oder rows (Zeilen) ab start (Standard A1). Leerer Wert löscht die Zelle. In Auswahl-Spalten (sheet_get: auswahl_spalten) gehen nur die festgelegten Werte. Erscheint live bei allen, die die Tabelle offen haben.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" }, cells: { type: "object", additionalProperties: { type: "string" } }, rows: { type: "array", items: { type: "array", items: {} } }, start: { type: "string" } }, required: ["id"], additionalProperties: false },
     call: (client, context, args) => asAgent(client, context, args, async (hub, signer) => {
       const cells = { ...rowsToCells(args.rows, args.start || "A1"), ...(args.cells ?? {}) };
       if (!Object.keys(cells).length) throw new Error("Keine Zellen angegeben.");
       return hub.tool(signer, "sheet_set", { id: need(args, "id"), cells });
+    }),
+  });
+  ctx.agents.addTool({
+    name: "sheet_select",
+    description: "Auswahl-Spalte einer Tabelle: feste Werte festlegen, aus denen Menschen in der Spalte wählen (Status, Priorität …). options ersetzt die ganze Liste; rename benennt Werte um und zieht die Zellen mit; remove hebt die Auswahl auf (Zellen bleiben). Ohne options, rename, first_row und remove: zeigt die Auswahl-Spalten.",
+    inputSchema: { type: "object", properties: { id: { type: "string" }, channel: { type: "string" }, column: { type: "string", description: "Spalte wie C" }, options: { type: "array", items: { type: "string" } }, first_row: { type: "integer", minimum: 1, description: "Erste Zeile mit Auswahl, Standard 2" }, rename: { type: "object", additionalProperties: { type: "string" } }, remove: { type: "boolean" } }, required: ["id"], additionalProperties: false },
+    call: (client, context, args) => asAgent(client, context, args, (hub, signer) => {
+      const { channel: _channel, ...rest } = args;
+      return hub.tool(signer, "sheet_select", { ...rest, id: need(args, "id") });
     }),
   });
   ctx.agents.addTool({

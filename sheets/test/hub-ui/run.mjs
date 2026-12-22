@@ -72,6 +72,23 @@ const menuItem = p.getByRole("button", { name: "Zeile oberhalb einfügen" });
 R.menuOpen = await menuItem.isVisible().catch(() => false);
 if (R.menuOpen) { await menuItem.click(); await p.waitForTimeout(400); R.afterInsert = await p.locator('td[data-k="A4"]').textContent(); }
 await p.screenshot({ path: out + "5-menue.png" });
+// 5b. Auswahl-Spalte: festlegen, aus der Liste wählen, Agent darf nur diese Werte setzen
+await p.locator('td[data-k="F2"]').click();
+await p.getByRole("button", { name: "+ Auswahl", exact: true }).click();
+const form = p.getByRole("dialog", { name: /^Auswahl in Spalte F/ });
+for (const [i, v] of ["Offen", "Erledigt"].entries()) await form.getByLabel(`Wert ${i + 1}`, { exact: true }).fill(v);
+await p.screenshot({ path: out + "5b-auswahl-fenster.png" });
+await form.getByRole("button", { name: "Speichern" }).click();
+await p.locator('td[data-k="F2"]').click(); await p.keyboard.press("Space");
+await p.getByRole("option", { name: "Offen" }).waitFor({ timeout: 5000 });
+await p.screenshot({ path: out + "5c-auswahl-liste.png" });
+// Markierte Zelle bleibt im Bild (WebKit verlor beim Neuzeichnen die Scrollposition)
+R.cellInView = await p.locator('td[data-k="F2"]').evaluate((td) => { const a = td.getBoundingClientRect(), w = td.closest("#gridwrap").getBoundingClientRect(); return a.left >= w.left && a.right <= w.right + 1; });
+await p.getByRole("option", { name: "Offen" }).click();
+R.select = await p.locator('td[data-k="F2"] .db-chip').textContent({ timeout: 5000 }).catch(() => null);
+await p.locator('td[data-k="F3"]').click(); await p.keyboard.type("erl"); await p.keyboard.press("Enter");
+R.selectTyped = await p.locator('td[data-k="F3"] .db-chip').textContent({ timeout: 5000 }).catch(() => null);
+R.selectAgent = (await p.evaluate((did) => window.__shim("/agent", { name: "sheet_set", args: { id: did, cells: { F4: "Quatsch" } } }), m?.[1])).isError;
 // 6. Lösen (eigenes Fenster) und Vollbild
 await p.getByRole("link", { name: /Lösen/ }).click();
 R.detach = await p.evaluate(() => window.__opened.at(-1));
