@@ -116,5 +116,17 @@ await p.locator(".excalidraw").waitFor({ timeout: 30000 });
 await p.waitForTimeout(2500);
 R.reopened = await p.locator("[data-elements]").getAttribute("data-elements");
 await p.screenshot({ path: out + "6-wieder.png" });
+// 8. Stift zeichnet sofort, ohne Werkzeugwahl, mit Druck (nur Chromium, per CDP)
+if (eng === "chromium") {
+  const cdp = await p.context().newCDPSession(p);
+  const flaeche = await p.locator(".excalidraw canvas.interactive").boundingBox();
+  const vorher = Number(await p.locator("[data-elements]").getAttribute("data-elements"));
+  const stift = (type, i) => cdp.send("Input.dispatchMouseEvent", { type, x: flaeche.x + flaeche.width * 0.4 + i * 8, y: flaeche.y + flaeche.height * 0.5 + i * 3, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, pointerType: "pen", force: 0.2 + i * 0.05 });
+  await stift("mousePressed", 0); for (let i = 1; i <= 10; i++) await stift("mouseMoved", i); await stift("mouseReleased", 10);
+  await p.waitForTimeout(600);
+  R.stift = Number(await p.locator("[data-elements]").getAttribute("data-elements")) === vorher + 1
+    && (JSON.parse((await agent("read", { id: docId })).text || "{}").elemente ?? []).some((e) => e.type === "freedraw");
+  await p.screenshot({ path: out + "7-stift.png" });
+}
 console.log(JSON.stringify({ R, errs: errs.slice(0, 8), csp: [...new Set(csp)].slice(0, 6) }, null, 1));
 await b.close();
