@@ -1,0 +1,350 @@
+Dieses Plugin enthält das Whiteboard aus CollabHub (AGPL-3.0-only).
+Es beruht auf Whiteboard von HeyPuter (AGPL-3.0, https://github.com/HeyPuter) und wurde für CollabHub angepasst.
+Quelltext dieses Stands: https://github.com/janrenz/collabhub/tree/66c257fef041983f903fc9a15ab00f1c190406d5
+Lizenztext: LICENSE-AGPL.txt
+
+Weitere Bestandteile: Excalidraw (MIT), pdf.js (Apache-2.0), React (MIT), Yjs (MIT).
+
+# Third-party notices
+
+All bundled dependencies and resources use conventional open-source licenses. No commercial-only or custom source-available resource is included.
+
+| Resource                                                                | Use                                        | License                         |
+| ----------------------------------------------------------------------- | ------------------------------------------ | ------------------------------- |
+| Lucide                                                                  | Interface icons                            | ISC                             |
+| DM Sans, Noto Sans, EB Garamond, Roboto Mono, and Caveat via Fontsource | Bundled local fonts                        | SIL Open Font License 1.1       |
+| Vite, Rollup, esbuild                                                   | Development and production bundling        | MIT                             |
+| jsdom                                                                   | Application integration tests              | MIT                             |
+| @napi-rs/canvas                                                         | Native Canvas renderer for tests           | MIT                             |
+| fake-indexeddb                                                          | Test database                              | Apache-2.0                      |
+| Yjs, lib0                                                               | Collaborative document and synchronization | MIT                             |
+| pdf-lib                                                                 | PDF document export                        | MIT                             |
+| pdf.js (pdfjs-dist)                                                     | PDF page rendering for document import     | Apache-2.0                      |
+| PDFium JBIG2, OpenJPEG, and qcms decoders shipped with pdf.js           | Scanned PDF images and ICC colors          | BSD-3-Clause, BSD-2-Clause, MIT |
+| axe-core                                                                | Accessibility checks in tests              | MPL-2.0                         |
+| Prettier                                                                | Source formatting                          | MIT                             |
+
+Puter.js is loaded from its official SDK URL as required by the application backend. Puter.js is Apache-2.0 licensed; using the hosted Puter service is subject to the user's Puter account and service terms.
+
+Dependency license texts are included in the respective installed packages. The package lock pins the full dependency tree, whose installed license metadata was reviewed during development. Transitive licenses are MIT, MIT-0, ISC, BSD-2-Clause, BSD-3-Clause, and Apache-2.0. Templates and visual compositions were created for this application; no Miro assets or source code were copied.
+
+Bundled license information:
+
+lucide/dist/esm/defaultAttributes.js:
+lucide/dist/esm/createElement.js:
+lucide/dist/esm/shared/src/utils/hasA11yProp.js:
+lucide/dist/esm/shared/src/utils/mergeClasses.js:
+lucide/dist/esm/shared/src/utils/toCamelCase.js:
+lucide/dist/esm/shared/src/utils/toPascalCase.js:
+lucide/dist/esm/replaceElement.js:
+lucide/dist/esm/icons/a-large-small.js:
+lucide/dist/esm/icons/accessibility.js:
+lucide/dist/esm/icons/activity.js:
+lucide/dist/esm/icons/align-center-horizontal.js:
+lucide/dist/esm/icons/align-center-vertical.js:
+lucide/dist/esm/icons/align-end-horizontal.js:
+lucide/dist/esm/icons/align-end-vertical.js:
+lucide/dist/esm/icons/align-horizontal-distribute-center.js:
+lucide/dist/esm/icons/align-start-horizontal.js:
+lucide/dist/esm/icons/align-start-vertical.js:
+lucide/dist/esm/icons/align-vertical-distribute-center.js:
+lucide/dist/esm/icons/app-window.js:
+lucide/dist/esm/icons/archive.js:
+lucide/dist/esm/icons/arrow-down-wide-narrow.js:
+lucide/dist/esm/icons/arrow-down.js:
+lucide/dist/esm/icons/arrow-left.js:
+lucide/dist/esm/icons/arrow-right-left.js:
+lucide/dist/esm/icons/arrow-right.js:
+lucide/dist/esm/icons/arrow-up-right.js:
+lucide/dist/esm/icons/arrow-up.js:
+lucide/dist/esm/icons/at-sign.js:
+lucide/dist/esm/icons/award.js:
+lucide/dist/esm/icons/badge-check.js:
+lucide/dist/esm/icons/ban.js:
+lucide/dist/esm/icons/banknote.js:
+lucide/dist/esm/icons/bell.js:
+lucide/dist/esm/icons/blocks.js:
+lucide/dist/esm/icons/bold.js:
+lucide/dist/esm/icons/book-open.js:
+lucide/dist/esm/icons/book.js:
+lucide/dist/esm/icons/bookmark-plus.js:
+lucide/dist/esm/icons/bookmark.js:
+lucide/dist/esm/icons/bot.js:
+lucide/dist/esm/icons/braces.js:
+lucide/dist/esm/icons/brain.js:
+lucide/dist/esm/icons/brick-wall.js:
+lucide/dist/esm/icons/briefcase.js:
+lucide/dist/esm/icons/bring-to-front.js:
+lucide/dist/esm/icons/building-2.js:
+lucide/dist/esm/icons/bus.js:
+lucide/dist/esm/icons/calculator.js:
+lucide/dist/esm/icons/calendar-check.js:
+lucide/dist/esm/icons/calendar.js:
+lucide/dist/esm/icons/captions.js:
+lucide/dist/esm/icons/car.js:
+lucide/dist/esm/icons/chart-column.js:
+lucide/dist/esm/icons/chart-line.js:
+lucide/dist/esm/icons/chart-pie.js:
+lucide/dist/esm/icons/check.js:
+lucide/dist/esm/icons/circle-check.js:
+lucide/dist/esm/icons/circle-plus.js:
+lucide/dist/esm/icons/circle-question-mark.js:
+lucide/dist/esm/icons/circle-x.js:
+lucide/dist/esm/icons/circle.js:
+lucide/dist/esm/icons/clipboard-check.js:
+lucide/dist/esm/icons/clipboard-list.js:
+lucide/dist/esm/icons/clipboard-paste.js:
+lucide/dist/esm/icons/clock.js:
+lucide/dist/esm/icons/cloud-check.js:
+lucide/dist/esm/icons/cloud.js:
+lucide/dist/esm/icons/cloud-upload.js:
+lucide/dist/esm/icons/code.js:
+lucide/dist/esm/icons/coffee.js:
+lucide/dist/esm/icons/coins.js:
+lucide/dist/esm/icons/columns-3.js:
+lucide/dist/esm/icons/command.js:
+lucide/dist/esm/icons/compass.js:
+lucide/dist/esm/icons/component.js:
+lucide/dist/esm/icons/construction.js:
+lucide/dist/esm/icons/contact.js:
+lucide/dist/esm/icons/container.js:
+lucide/dist/esm/icons/contrast.js:
+lucide/dist/esm/icons/copy-check.js:
+lucide/dist/esm/icons/copy-plus.js:
+lucide/dist/esm/icons/copy.js:
+lucide/dist/esm/icons/cpu.js:
+lucide/dist/esm/icons/credit-card.js:
+lucide/dist/esm/icons/crop.js:
+lucide/dist/esm/icons/crown.js:
+lucide/dist/esm/icons/database.js:
+lucide/dist/esm/icons/download.js:
+lucide/dist/esm/icons/ear.js:
+lucide/dist/esm/icons/ellipsis.js:
+lucide/dist/esm/icons/eraser.js:
+lucide/dist/esm/icons/external-link.js:
+lucide/dist/esm/icons/eye-off.js:
+lucide/dist/esm/icons/eye.js:
+lucide/dist/esm/icons/file-braces.js:
+lucide/dist/esm/icons/file-check.js:
+lucide/dist/esm/icons/file-pen.js:
+lucide/dist/esm/icons/file-search.js:
+lucide/dist/esm/icons/file-text.js:
+lucide/dist/esm/icons/file-up.js:
+lucide/dist/esm/icons/file.js:
+lucide/dist/esm/icons/files.js:
+lucide/dist/esm/icons/fingerprint-pattern.js:
+lucide/dist/esm/icons/flag.js:
+lucide/dist/esm/icons/flame.js:
+lucide/dist/esm/icons/folder-open.js:
+lucide/dist/esm/icons/folder-plus.js:
+lucide/dist/esm/icons/folder.js:
+lucide/dist/esm/icons/frown.js:
+lucide/dist/esm/icons/funnel.js:
+lucide/dist/esm/icons/gauge.js:
+lucide/dist/esm/icons/gavel.js:
+lucide/dist/esm/icons/gift.js:
+lucide/dist/esm/icons/git-branch-plus.js:
+lucide/dist/esm/icons/git-branch.js:
+lucide/dist/esm/icons/git-merge.js:
+lucide/dist/esm/icons/git-pull-request-arrow.js:
+lucide/dist/esm/icons/glasses.js:
+lucide/dist/esm/icons/globe.js:
+lucide/dist/esm/icons/goal.js:
+lucide/dist/esm/icons/graduation-cap.js:
+lucide/dist/esm/icons/group.js:
+lucide/dist/esm/icons/hand-heart.js:
+lucide/dist/esm/icons/hand.js:
+lucide/dist/esm/icons/hard-drive.js:
+lucide/dist/esm/icons/handshake.js:
+lucide/dist/esm/icons/headset.js:
+lucide/dist/esm/icons/heart-handshake.js:
+lucide/dist/esm/icons/heart-pulse.js:
+lucide/dist/esm/icons/heart.js:
+lucide/dist/esm/icons/history.js:
+lucide/dist/esm/icons/hospital.js:
+lucide/dist/esm/icons/hourglass.js:
+lucide/dist/esm/icons/house.js:
+lucide/dist/esm/icons/id-card.js:
+lucide/dist/esm/icons/image-plus.js:
+lucide/dist/esm/icons/image.js:
+lucide/dist/esm/icons/import.js:
+lucide/dist/esm/icons/inbox.js:
+lucide/dist/esm/icons/info.js:
+lucide/dist/esm/icons/italic.js:
+lucide/dist/esm/icons/kanban.js:
+lucide/dist/esm/icons/key.js:
+lucide/dist/esm/icons/keyboard.js:
+lucide/dist/esm/icons/landmark.js:
+lucide/dist/esm/icons/languages.js:
+lucide/dist/esm/icons/laptop.js:
+lucide/dist/esm/icons/layers.js:
+lucide/dist/esm/icons/layout-grid.js:
+lucide/dist/esm/icons/layout-dashboard.js:
+lucide/dist/esm/icons/layout-template.js:
+lucide/dist/esm/icons/leaf.js:
+lucide/dist/esm/icons/library.js:
+lucide/dist/esm/icons/life-buoy.js:
+lucide/dist/esm/icons/lightbulb.js:
+lucide/dist/esm/icons/link.js:
+lucide/dist/esm/icons/list-checks.js:
+lucide/dist/esm/icons/list-filter.js:
+lucide/dist/esm/icons/list-indent-decrease.js:
+lucide/dist/esm/icons/list-indent-increase.js:
+lucide/dist/esm/icons/list-ordered.js:
+lucide/dist/esm/icons/list-plus.js:
+lucide/dist/esm/icons/list-todo.js:
+lucide/dist/esm/icons/list.js:
+lucide/dist/esm/icons/lock-keyhole.js:
+lucide/dist/esm/icons/lock-open.js:
+lucide/dist/esm/icons/log-in.js:
+lucide/dist/esm/icons/lock.js:
+lucide/dist/esm/icons/log-out.js:
+lucide/dist/esm/icons/magnet.js:
+lucide/dist/esm/icons/mail-check.js:
+lucide/dist/esm/icons/mail.js:
+lucide/dist/esm/icons/map-pin.js:
+lucide/dist/esm/icons/map.js:
+lucide/dist/esm/icons/maximize.js:
+lucide/dist/esm/icons/medal.js:
+lucide/dist/esm/icons/megaphone.js:
+lucide/dist/esm/icons/meh.js:
+lucide/dist/esm/icons/message-square-heart.js:
+lucide/dist/esm/icons/message-square-quote.js:
+lucide/dist/esm/icons/message-square.js:
+lucide/dist/esm/icons/messages-square.js:
+lucide/dist/esm/icons/mic.js:
+lucide/dist/esm/icons/milestone.js:
+lucide/dist/esm/icons/minus.js:
+lucide/dist/esm/icons/monitor.js:
+lucide/dist/esm/icons/mountain.js:
+lucide/dist/esm/icons/mouse-pointer-2.js:
+lucide/dist/esm/icons/mouse-pointer.js:
+lucide/dist/esm/icons/move-up-right.js:
+lucide/dist/esm/icons/network.js:
+lucide/dist/esm/icons/newspaper.js:
+lucide/dist/esm/icons/notebook-pen.js:
+lucide/dist/esm/icons/package.js:
+lucide/dist/esm/icons/paint-roller.js:
+lucide/dist/esm/icons/palette.js:
+lucide/dist/esm/icons/paperclip.js:
+lucide/dist/esm/icons/pen-tool.js:
+lucide/dist/esm/icons/pencil-ruler.js:
+lucide/dist/esm/icons/pencil.js:
+lucide/dist/esm/icons/person-standing.js:
+lucide/dist/esm/icons/phone.js:
+lucide/dist/esm/icons/piggy-bank.js:
+lucide/dist/esm/icons/plane.js:
+lucide/dist/esm/icons/plug.js:
+lucide/dist/esm/icons/plus.js:
+lucide/dist/esm/icons/presentation.js:
+lucide/dist/esm/icons/printer.js:
+lucide/dist/esm/icons/puzzle.js:
+lucide/dist/esm/icons/qr-code.js:
+lucide/dist/esm/icons/receipt.js:
+lucide/dist/esm/icons/recycle.js:
+lucide/dist/esm/icons/redo-2.js:
+lucide/dist/esm/icons/refresh-cw.js:
+lucide/dist/esm/icons/repeat.js:
+lucide/dist/esm/icons/rocket.js:
+lucide/dist/esm/icons/rotate-cw.js:
+lucide/dist/esm/icons/route.js:
+lucide/dist/esm/icons/sailboat.js:
+lucide/dist/esm/icons/scale.js:
+lucide/dist/esm/icons/scaling.js:
+lucide/dist/esm/icons/scan-face.js:
+lucide/dist/esm/icons/scan-text.js:
+lucide/dist/esm/icons/scan.js:
+lucide/dist/esm/icons/school.js:
+lucide/dist/esm/icons/scissors.js:
+lucide/dist/esm/icons/scroll-text.js:
+lucide/dist/esm/icons/search.js:
+lucide/dist/esm/icons/send-to-back.js:
+lucide/dist/esm/icons/send.js:
+lucide/dist/esm/icons/server.js:
+lucide/dist/esm/icons/settings-2.js:
+lucide/dist/esm/icons/settings.js:
+lucide/dist/esm/icons/shapes.js:
+lucide/dist/esm/icons/share-2.js:
+lucide/dist/esm/icons/shield-check.js:
+lucide/dist/esm/icons/shield.js:
+lucide/dist/esm/icons/signpost.js:
+lucide/dist/esm/icons/sliders-horizontal.js:
+lucide/dist/esm/icons/smartphone.js:
+lucide/dist/esm/icons/smile-plus.js:
+lucide/dist/esm/icons/smile.js:
+lucide/dist/esm/icons/sparkles.js:
+lucide/dist/esm/icons/split.js:
+lucide/dist/esm/icons/square-check.js:
+lucide/dist/esm/icons/square-dashed.js:
+lucide/dist/esm/icons/square.js:
+lucide/dist/esm/icons/stamp.js:
+lucide/dist/esm/icons/star.js:
+lucide/dist/esm/icons/sticky-note.js:
+lucide/dist/esm/icons/store.js:
+lucide/dist/esm/icons/strikethrough.js:
+lucide/dist/esm/icons/sun-moon.js:
+lucide/dist/esm/icons/table.js:
+lucide/dist/esm/icons/tablet.js:
+lucide/dist/esm/icons/tags.js:
+lucide/dist/esm/icons/target.js:
+lucide/dist/esm/icons/text-quote.js:
+lucide/dist/esm/icons/thumbs-down.js:
+lucide/dist/esm/icons/thumbs-up.js:
+lucide/dist/esm/icons/timer.js:
+lucide/dist/esm/icons/tram-front.js:
+lucide/dist/esm/icons/trash-2.js:
+lucide/dist/esm/icons/trees.js:
+lucide/dist/esm/icons/trending-down.js:
+lucide/dist/esm/icons/trending-up.js:
+lucide/dist/esm/icons/triangle-alert.js:
+lucide/dist/esm/icons/trophy.js:
+lucide/dist/esm/icons/truck.js:
+lucide/dist/esm/icons/type.js:
+lucide/dist/esm/icons/umbrella.js:
+lucide/dist/esm/icons/underline.js:
+lucide/dist/esm/icons/undo-2.js:
+lucide/dist/esm/icons/ungroup.js:
+lucide/dist/esm/icons/upload.js:
+lucide/dist/esm/icons/user-check.js:
+lucide/dist/esm/icons/user-cog.js:
+lucide/dist/esm/icons/user-plus.js:
+lucide/dist/esm/icons/user-round.js:
+lucide/dist/esm/icons/user.js:
+lucide/dist/esm/icons/users.js:
+lucide/dist/esm/icons/video.js:
+lucide/dist/esm/icons/volume-2.js:
+lucide/dist/esm/icons/vote.js:
+lucide/dist/esm/icons/wallet.js:
+lucide/dist/esm/icons/wifi.js:
+lucide/dist/esm/icons/workflow.js:
+lucide/dist/esm/icons/wrench.js:
+lucide/dist/esm/icons/x.js:
+lucide/dist/esm/icons/zap.js:
+lucide/dist/esm/icons/zoom-in.js:
+lucide/dist/esm/lucide.js:
+  /**
+   * @license lucide v0.577.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   */
+
+tslib/tslib.es6.js:
+  /*! *****************************************************************************
+  Copyright (c) Microsoft Corporation.
+  
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted.
+  
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+  REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+  AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+  INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+  LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+  OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+  PERFORMANCE OF THIS SOFTWARE.
+  ***************************************************************************** */
+
+dompurify/dist/purify.es.mjs:
+  /*! @license DOMPurify 3.5.2 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.2/LICENSE */
+  /*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE */
