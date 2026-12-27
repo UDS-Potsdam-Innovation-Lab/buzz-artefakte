@@ -336,7 +336,7 @@ export function buzzKit(ctx) {
             query ? null : h("li", null, h("button", { type: "button", className: "uds-tile uds-new", "aria-label": opts.placeholder, title: opts.placeholder, onClick: () => setCreating(true) }, h(Svg, { name: "plus", size: 20 }))),
             ...visible.map((b) => h(Tile, {
               key: b.channel + "/" + b.id, title: b.title, icon: opts.icon, thumb: opts.thumb?.(b),
-              meta: [label(find(b.channel)) || "#" + b.channel.slice(0, 8), when(b.updatedAt)].join(" · "),
+              meta: [b.tag, label(find(b.channel)) || "#" + b.channel.slice(0, 8), when(b.updatedAt)].filter(Boolean).join(" · "),
               onOpen: () => setOpen({ channel: b.channel, id: b.id }),
             }))),
           !loading && query && !visible.length ? h("p", { role: "status", className: "text-body-sm text-subtle" }, `Keine passenden ${opts.plural ?? opts.title}.`) : null,
@@ -349,20 +349,27 @@ export function buzzKit(ctx) {
   // Anlegen: ein Dialog mit Titel und Kanal-Liste (wie „New doc“, nur mit Kanalwahl).
   function CreateDialog({ open, opts, chans, onClose, onCreated }) {
     const [title, setTitle] = React.useState("");
+    // Mehrere Arten in einem Plugin (opts.arten: [{ id, name, hinweis? }]): die erste ist vorgewählt
+    const [art, setArt] = React.useState(opts.arten?.[0]?.id);
     const [channel, setChannel] = React.useState("");
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState("");
     const formId = React.useId();
-    React.useEffect(() => { if (open) { setTitle(""); setError(""); } }, [open]);
+    React.useEffect(() => { if (open) { setTitle(""); setError(""); setArt(opts.arten?.[0]?.id); } }, [open]);
     async function submit(event) {
       event?.preventDefault?.();
       if (!channel) return setError("Bitte einen Kanal wählen.");
       setBusy(true); setError("");
-      try { onCreated(await opts.create(channel, title.trim() || opts.placeholder)); }
+      try { onCreated(await opts.create(channel, title.trim() || opts.placeholder, art)); }
       catch (e) { setError(String(e?.message ?? e)); } finally { setBusy(false); }
     }
     const body = h("form", { id: formId, onSubmit: submit, style: { display: "grid", gap: "var(--space-4, 16px)" } },
       h(FieldBox, { label: "Titel" }, h(TextInput, { value: title, placeholder: opts.placeholder, onValueChange: setTitle, maxLength: 120 })),
+      opts.arten?.length > 1 ? h("fieldset", { style: { border: 0, margin: 0, padding: 0, display: "grid", gap: "var(--space-2, 8px)" } },
+        h("legend", { className: "text-label", style: { padding: 0, marginBottom: "var(--space-2, 8px)" } }, "Art"),
+        ...opts.arten.map((a) => h("label", { key: a.id, style: { display: "flex", gap: "8px", alignItems: "baseline", cursor: "pointer" } },
+          h("input", { type: "radio", name: formId + "-art", value: a.id, checked: art === a.id, onChange: () => setArt(a.id) }),
+          h("span", null, a.name, a.hinweis ? h("span", { className: "text-body-sm text-subtle", style: { display: "block" } }, a.hinweis) : null)))) : null,
       h("div", { style: { display: "grid", gap: "var(--space-2, 8px)" } },
         h("span", { className: "text-label" }, "Kanal"),
         h(ChannelList, { channels: chans, value: channel, onChange: (id) => { setChannel(id); setError(""); } })),

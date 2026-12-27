@@ -20,9 +20,9 @@ export function bridgeConnect(hub, signer, docId, me, onStatus) {
     emit(ev, ...a) { for (const f of listeners.get(ev) ?? []) f(...a); },
     destroy() {},
   };
-  let link = null, closed = false;
+  let link = null, closed = false, dead = false;
   const queue = [];
-  const send = (u8) => (link ? link.send(u8) : queue.push(u8));
+  const send = (u8) => { if (dead) return; if (link) link.send(u8); else queue.push(u8); };
   const onUpdate = (u, origin) => {
     if (origin === provider) return;
     const e = encoding.createEncoder(); encoding.writeVarUint(e, MSG_SYNC); syncProtocol.writeUpdate(e, u); send(encoding.toUint8Array(e));
@@ -47,21 +47,40 @@ export function bridgeConnect(hub, signer, docId, me, onStatus) {
       awarenessProtocol.applyAwarenessUpdate(awareness, decoding.readVarUint8Array(dec), provider);
     }
   }
-  const ready = hub.live(signer, docId, {
-    onFrame,
-    onState(state, why) {
-      if (state === "open") {
+  // Bricht die Verbindung ab (z. B. Neustart des Servers), verbindet sich das Plugin neu; der Abgleich holt beide Seiten nach.
+  // Nicht neu verbinden: 4000 (Node fehlt) und alles, womit der Server die Verbindung bewusst beendet (44xx).
+  let versuch = 0, zeit = null;
+  const connect = () => {
+    let vorbei = false;
+    dead = false; link = null;
+    const ende = (why) => {
+      if (vorbei) return;
+      vorbei = dead = true; queue.length = 0;
+      if (closed) return;
+      const [, code, reason] = /^(\d{4})\s?(.*)$/s.exec(why ?? "") ?? [];
+      const endgueltig = /^4(000|4\d\d)$/.test(code ?? "");
+      onStatus?.("closed", endgueltig ? why : "verbindet neu …");
+      // wie y-websocket: Arten hören auf Codes wie 4409 (Änderung abgelehnt)
+      provider.emit("connection-close", { code: Number(code) || 1006, reason: reason ?? "" });
+      if (!endgueltig && !closed) zeit = setTimeout(() => { hub.me(signer).catch(() => {}).then(() => { if (!closed) connect(); }); }, Math.min(30_000, 1000 * 2 ** versuch++));
+    };
+    return hub.live(signer, docId, {
+      onFrame(u8) { if (!vorbei) { versuch = 0; onFrame(u8); } },
+      onState(state, why) {
+        if (state !== "open") return ende(why);
         const e = encoding.createEncoder(); encoding.writeVarUint(e, MSG_SYNC); syncProtocol.writeSyncStep1(e, ydoc); send(encoding.toUint8Array(e));
         onAwareness({ added: [ydoc.clientID], updated: [], removed: [] });
-        onStatus?.("open");
-      } else if (!closed) onStatus?.("closed", why);
-    },
-  }).then((l) => { link = l; for (const u8 of queue.splice(0)) l.send(u8); if (closed) l.close(); return l; });
+        onStatus?.(provider.synced ? "synced" : "open");
+      },
+    }).then((l) => { if (vorbei) return l; link = l; for (const u8 of queue.splice(0)) l.send(u8); if (closed) l.close(); return l; }, (e) => { ende(e?.message); });
+  };
+  const ready = connect();
   provider.destroy = () => {
-    closed = true;
+    closed = true; clearTimeout(zeit);
     awarenessProtocol.removeAwarenessStates(awareness, [ydoc.clientID], "local");
     ydoc.off("update", onUpdate); awareness.off("update", onAwareness);
-    link?.close();
+    if (!dead) link?.close();
+    dead = true;
   };
   return { ydoc, awareness, provider, ready };
 }

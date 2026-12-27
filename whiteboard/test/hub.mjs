@@ -49,7 +49,7 @@ const c = await call('whiteboard_create', { title: 'Ablauf', elements: [
   { type: 'rectangle', id: 'a', x: 0, y: 0, label: { text: 'Start' } },
   { type: 'diamond', id: 'b', x: 0, y: 240, label: { text: 'OK?' } },
   { type: 'arrow', start: { id: 'a' }, end: { id: 'b' } }] })
-assert.equal(c.elements, 3); assert.match(c.url, /\/d\//)
+assert.equal(c.art, 'tafel', 'Standard ist das neue Whiteboard'); assert.equal(c.elements, 3); assert.match(c.url, /\/d\//)
 const list = await call('whiteboard_list', {})
 assert.equal(list.length, 1); assert.equal(list[0].title, 'Ablauf')
 let g = await call('whiteboard_get', { id: c.id })
@@ -69,6 +69,14 @@ const sticky = g.elemente.find(e => e.type === 'sticky')
 await call('whiteboard_edit', { id: c.id, ops: [{ op: 'update', id: sticky.id, werte: { text: 'Besser' } }, { op: 'remove', id: arrow.id }] })
 g = await call('whiteboard_get', { id: c.id })
 assert.ok(g.elemente.some(e => e.text === 'Besser')); assert.ok(!g.elemente.some(e => e.type === 'arrow'))
+// Klassisch (Excalidraw) bleibt voll nutzbar: dieselben Werkzeuge
+const k = await call('whiteboard_create', { title: 'Alt', klassisch: true, elements: [{ type: 'rectangle', x: 0, y: 0, text: 'Kasten' }] })
+assert.equal(k.art, 'board')
+assert.equal((await tools.whiteboard_add.call(client, context, { id: k.id, elements: [{ type: 'sticky', x: 300, y: 0, text: 'Zettel' }] })).type, 'image/png')
+assert.equal((await tools.whiteboard_preview.call(client, context, { id: k.id })).type, 'image/png')
+await call('whiteboard_edit', { id: k.id, ops: [{ op: 'add', elements: [{ type: 'text', x: 0, y: 300, text: 'Mehr' }] }] })
+assert.deepEqual((await call('whiteboard_get', { id: k.id })).elemente.map(e => e.text).filter(Boolean).sort(), ['Kasten', 'Mehr', 'Zettel'])
+assert.deepEqual((await call('whiteboard_list', {})).map(d => d.art).sort(), ['board', 'tafel'])
 // Fehler ändern nichts
 await assert.rejects(() => tools.whiteboard_edit.call(client, context, { id: c.id, ops: [{ op: 'update', id: 'gibtsnicht', werte: {} }] }))
 assert.match(await tools.whiteboard_open.call(client, context, { id: c.id }), /Neben der Unterhaltung geöffnet/)

@@ -5,7 +5,7 @@ Zugriff = Kanal-Mitgliedschaft: Wer im Kanal ist, sieht und bearbeitet sie, Mens
 
 | Ordner | Plugin | Inhalt |
 |---|---|---|
-| `whiteboard/` | `uds.whiteboard` „Whiteboards“ | Excalidraw-Whiteboards je Kanal in CollabHub (live mit dem Web), Agent-Werkzeuge `whiteboard_*` |
+| `whiteboard/` | `uds.whiteboard` „Whiteboards“ | Whiteboards je Kanal in CollabHub (live mit dem Web): das neue mit Vorlagen und Moderation, dazu das klassische mit Excalidraw. Agent-Werkzeuge `whiteboard_*`. Enthält das Whiteboard aus CollabHub (AGPL-3.0), siehe `whiteboard/LIZENZEN.txt` |
 | `sheets/` | `uds.sheets` „Tabellen“ | Tabellen mit Formeln, Agent-Werkzeuge `sheet_*` |
 | `slides/` | `uds.slides` „Folien“ | Foliensätze wie Slide-Artefakte: direkt auf der Folie bearbeiten, Layouts und Designs, Präsentieren, eigenes Fenster bzw. HTML-Datei, Export als PowerPoint, Agent-Werkzeuge `slides_*` |
 | `tickets/` | `uds.tickets` „Tickets“ | Kanban-Board pro Kanal und über alle Kanäle („Alle Kanäle“) auf Buzz-Tasks (`buzz.task`), Agent-Werkzeuge `tickets_*` |
@@ -39,6 +39,9 @@ cd tickets && npm ci && npm run build      # schreibt tickets/dist
 cd slides && npm ci && npm run build       # schreibt slides/dist
 cd calendar && npm ci && npm run build     # schreibt calendar/dist
 ```
+
+Plugins auf CollabHub (`shared/build-hub.mjs`) brauchen einen CollabHub-Checkout mit `npm ci` (`COLLABHUB_SRC=<pfad>`) und esbuild neben `shared/`:
+`ln -s ../whiteboard/node_modules shared/node_modules`.
 
 Nach Änderungen an `src/` den Build mit einchecken, sonst bekommen andere die alte Fassung.
 

@@ -1,13 +1,10 @@
-// UI-Durchlauf uds.whiteboard auf CollabHub: node run.mjs <chromium|webkit> [dark] [narrow]
+// UI-Durchlauf uds.whiteboard auf CollabHub, klassisches Whiteboard (Excalidraw): node run.mjs <chromium|webkit> [dark] [narrow]
 // Mit der CSP der Buzz-App (src-tauri/tauri.conf.json); die Shim-Adresse steht für die IPC-Brücke von Buzz.
 import { chromium, webkit } from "@playwright/test";
 const [eng = "chromium", ...flags] = process.argv.slice(2);
 const dark = flags.includes("dark"), narrow = flags.includes("narrow");
 const out = (process.env.SHOTS_DIR ?? "./shots") + `/wb_${eng}_${dark ? "dunkel" : "hell"}${narrow ? "_schmal" : ""}_`;
 const IMAGE = process.env.IMAGE ?? "/tmp/wbtest.png";
-const CSP = ["default-src 'self'", "script-src 'self' blob: 'wasm-unsafe-eval'",
-  "connect-src 'self' ipc: http://ipc.localhost http://localhost:5301 wss: ws:",
-  "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob: https: http://localhost:*"].join("; ");
 // Chromium hält die umgeschriebene Seite sonst für öffentlich und sperrt den Shim auf localhost
 const b = await (eng === "webkit" ? webkit : chromium).launch(eng === "webkit" ? {} : { args: ["--disable-features=LocalNetworkAccessChecks"] });
 const p = await b.newPage({ viewport: narrow ? { width: 460, height: 900 } : { width: 1360, height: 860 } });
@@ -15,17 +12,14 @@ const errs = [], csp = [];
 p.on("pageerror", (e) => errs.push(String(e)));
 p.on("console", (m) => { if (m.type() !== "error") return; (/Content Security Policy|Refused to/.test(m.text()) ? csp : errs).push(m.text()); });
 p.on("dialog", (d) => { errs.push("DIALOG " + d.message()); d.dismiss(); });
-// Buzz-CSP als <meta> ans Ende von <head> (nach Vites Inline-Vorspann, den es in Buzz nicht gibt)
-await p.route("http://localhost:5194/?*", async (route) => {
-  const r = await route.fetch(); const html = await r.text();
-  await route.fulfill({ response: r, body: html.replace("</head>", `<meta http-equiv="Content-Security-Policy" content="${CSP}"></head>`) });
-});
 // Excalidraw nimmt sonst den Datei-Dialog des Systems (in Buzz/WKWebView gibt es den nicht)
 await p.addInitScript(() => { delete window.showOpenFilePicker; });
+p.setDefaultTimeout(15_000);
 const R = {};
+setTimeout(() => { console.log(JSON.stringify({ abbruch: "Zeit abgelaufen", R, errs }, null, 1)); process.exit(1); }, 100_000).unref();
 const TITLE = `Skizze ${eng}${dark ? " dunkel" : ""}${narrow ? " schmal" : ""}`;
 const agent = (name, args) => p.evaluate(([n, a]) => window.__shim("/agent", { name: n, args: a }), [name, args]);
-await p.goto(`http://localhost:5194/?plugin=whiteboard${dark ? "&dark=1" : ""}`);
+await p.goto(`http://localhost:5194/${dark ? "?dark=1" : ""}`);
 await p.getByText(/Mit CollabHub verbinden|Noch keine Whiteboards|Whiteboards/).first().waitFor({ timeout: 30000 });
 if (await p.getByText("Mit CollabHub verbinden").isVisible()) {
   await p.getByRole("link", { name: /Im Browser verbinden/ }).click();
@@ -35,6 +29,7 @@ if (await p.getByText("Mit CollabHub verbinden").isVisible()) {
 }
 await p.getByRole("button", { name: "Neues Whiteboard" }).first().click({ timeout: 20000 });
 await p.getByRole("listbox", { name: "Kanäle" }).getByRole("option", { name: /infra/ }).first().click({ timeout: 20000 });
+await p.getByRole("radio", { name: /klassisch/ }).check();
 await p.screenshot({ path: out + "1-liste.png" });
 await p.getByLabel("Titel").fill(TITLE);
 await p.getByRole("button", { name: "Anlegen" }).click();
@@ -100,11 +95,11 @@ if (!narrow) {
   await p.screenshot({ path: out + "4c-farbe.png" });
   await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
 }
-// 5. Dunkel umschalten wie Buzz (html.dark) -> Excalidraw folgt
-await p.evaluate(() => document.documentElement.classList.toggle("dark"));
+// 5. Dunkel umschalten wie Buzz (data-color-mode) -> Excalidraw folgt
+await p.evaluate(() => { const d = document.documentElement.dataset; d.colorMode = d.colorMode === "dark" ? "light" : "dark"; });
 await p.waitForTimeout(500);
 R.themeToggled = await p.locator(".excalidraw").evaluate((e) => (e.classList.contains("theme--dark") ? "dark" : "light"));
-await p.evaluate(() => document.documentElement.classList.toggle("dark"));
+await p.evaluate(() => { const d = document.documentElement.dataset; d.colorMode = d.colorMode === "dark" ? "light" : "dark"; });
 // 6. Zurück zur Liste
 R.back = await p.getByRole("button", { name: /Zurück zu Whiteboards/ }).click({ timeout: 5000 }).then(() => true, () => false);
 await p.waitForTimeout(1500);

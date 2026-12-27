@@ -56,7 +56,10 @@ function followTheme(el) {
 export { STORED_IN };
 
 // o: { kind, title (Mehrzahl), noun, icon, intro, placeholder, mount(view), cfg? (Objekt oder ({ id, signer, hub }) => Objekt), view?, afterMount?, filter?(doc) }
+// Mehrere Arten in einem Plugin: o.arten = { [kind]: { name, hinweis?, tag?, mount, cfg?, afterMount? } }; o.kind ist die Art für Neues.
 export function hubPlugin(ctx, o) {
+  const arten = o.arten ?? { [o.kind]: o };
+  const nurArt = o.arten ? undefined : o.kind; // Liste: bei mehreren Arten alle holen und hier filtern
   const React = ctx.react;
   const kit = buzzKit(ctx);
   const { h, Btn, muted } = kit;
@@ -165,16 +168,21 @@ export function hubPlugin(ctx, o) {
     const [cOpen, setCOpen] = React.useState(false);
     const [here, setHere] = React.useState([]);
     const toggleComments = React.useRef(null);
+    // Neu verbinden: Der Server hat eine Änderung abgelehnt oder die eigene Rolle ist neu
+    const [lauf, setLauf] = React.useState(0);
+    const [hinweis, setHinweis] = React.useState("");
+    React.useEffect(() => { if (!hinweis) return; const t = setTimeout(() => setHinweis(""), 12_000); return () => clearTimeout(t); }, [hinweis, lauf]);
     const fs = kit.useFullscreen(frame, host);
     React.useEffect(() => {
-      let conn = null, alive = true;
+      let conn = null, alive = true, ende = null;
       const signer = owner();
       const unTheme = followTheme(host.current);
       (async () => {
         try {
           const me = await ownerHub.me(signer);
-          const list = await ownerHub.list(signer, channel, o.kind);
-          const m = list.docs.find((d) => d.id === id);
+          const list = await ownerHub.list(signer, channel, nurArt);
+          const m = list.docs.find((d) => d.id === id && (nurArt || arten[d.kind]));
+          const art = m && arten[nurArt ?? m.kind];
           if (!alive) return;
           if (!m) { setStatus(`${o.noun} nicht gefunden oder noch kein Zugriff.`); return; }
           setMeta(m);
@@ -191,7 +199,8 @@ export function hubPlugin(ctx, o) {
           conn.awareness.on("change", showPeople);
           const view = {
             conn, work: root.querySelector(".hub-work"), tools: root.querySelector(".hub-tools"),
-            cfg: { docId: id, kind: o.kind, title: m.title, base: ownerHub.base, embed: true, buzz: true, me: self, ...((typeof o.cfg === "function" ? o.cfg({ id, signer, hub: ownerHub, channel }) : o.cfg) ?? {}) },
+            cfg: { docId: id, kind: m.kind ?? o.kind, title: m.title, base: ownerHub.base, embed: true, buzz: true, me: self, ...(m.cfg ?? {}),
+              ...((typeof art.cfg === "function" ? art.cfg({ id, signer, hub: ownerHub, channel, neu(grund) { if (!alive) return; setHinweis(grund ? `${grund} Deine letzte Änderung wurde nicht übernommen.` : ""); setLauf((n) => n + 1); } }) : art.cfg) ?? {}) },
             // wie core.js in CollabHub: Rückruf mit allen, die gerade da sind
             onPresence(fn) { const run = () => fn(people(conn.awareness, conn.ydoc.clientID)); conn.awareness.on("change", run); run(); },
             // wie core.js in CollabHub: Ansicht nach dem Einhängen setzen (o.view, z. B. "board")
@@ -211,12 +220,13 @@ export function hubPlugin(ctx, o) {
           const comments = mountComments(side, view, { isOpen: () => panel === "comments", open: (p) => { if (panel !== p) openPanel(p); }, onCount: (n) => { if (alive) setCcount(n); } });
           side.addEventListener("keydown", (e) => { if (e.key === "Escape" && panel) { e.stopPropagation(); openPanel(panel); } });
           toggleComments.current = () => openPanel("comments");
-          o.mount(view);
-          o.afterMount?.({ view, conn, root, meta: m, channel });
+          ende = () => view.ende?.();
+          art.mount(view);
+          art.afterMount?.({ view, conn, root, meta: m, channel });
         } catch (e) { if (!(e instanceof NeedsLink)) console.error(o.noun + ":", e); if (alive) setStatus(e instanceof NeedsLink ? "Nicht verbunden" : "Fehler: " + (e?.message ?? e)); }
       })();
-      return () => { alive = false; unTheme(); conn?.provider.destroy(); };
-    }, [channel, id]);
+      return () => { alive = false; unTheme(); try { ende?.(); } catch (e) { console.error(e); } conn?.provider.destroy(); };
+    }, [channel, id, lauf]);
     const name = meta?.title || o.noun;
     // PDF entsteht auf dem Server; Präsentationen bringen den Export im Editor mit (o.pdf: false)
     const [pdfRuns, setPdfRuns] = React.useState(false);
@@ -241,6 +251,7 @@ export function hubPlugin(ctx, o) {
           meta ? h(ExtLink, { href: meta.url, look: "ghost", title: "In eigenem Fenster (CollabHub im Browser)" }, "Lösen ↗") : null,
           fs.button) }),
       h("div", { style: { padding: "0 var(--space-4, 16px) var(--space-2, 8px)", display: "grid", gap: "4px" } }, h(StoredIn, { url: meta?.url }), meta ? h(ProjectLine, { channel }) : null),
+      hinweis ? h("p", { role: "alert", className: "text-body-sm", style: { margin: 0, padding: "var(--space-2, 8px) var(--space-4, 16px)" } }, hinweis) : null,
       h("div", { ref: host, style: { position: "relative", flex: 1, minHeight: fs.full ? 0 : "360px", display: "flex", flexDirection: "column" } }));
   }
 
@@ -267,11 +278,12 @@ export function hubPlugin(ctx, o) {
     thumb: (d) => h(HubThumb, { id: d.id, v: d.updatedAt }),
     async list(ids) {
       const want = new Set(ids);
-      const r = await ownerHub.list(owner(), undefined, o.kind);
-      return r.docs.filter((d) => want.has(d.channel) && (!o.filter || o.filter(d))).map((d) => ({ id: d.id, title: d.title, channel: d.channel, updatedAt: Math.floor(Date.parse(d.updated) / 1000) }));
+      const r = await ownerHub.list(owner(), undefined, nurArt);
+      return r.docs.filter((d) => want.has(d.channel) && (nurArt || arten[d.kind]) && (!o.filter || o.filter(d))).map((d) => ({ id: d.id, title: d.title, channel: d.channel, tag: arten[nurArt ?? d.kind].tag, updatedAt: Math.floor(Date.parse(d.updated) / 1000) }));
     },
-    async create(channel, title) {
-      const d = await ownerHub.create(owner(), channel, o.kind, title);
+    arten: o.arten ? Object.entries(arten).map(([k, a]) => ({ id: k, name: a.name, hinweis: a.hinweis })) : undefined,
+    async create(channel, title, art) {
+      const d = await ownerHub.create(owner(), channel, art ?? o.kind, title);
       void ownerHub.syncMembers(owner(), channel).catch(() => {});
       return { id: d.id, channel, title: d.title };
     },
@@ -287,10 +299,10 @@ export function hubPlugin(ctx, o) {
   }
   ctx.pages.register({ id: "main", title: o.title, primary: true, layout: "workspace", placement: "dock", icon: o.icon, component: Page });
 
-  const TARGET = new RegExp(`^collabhub-${o.kind}:([0-9a-f-]{8,64})\\/([0-9a-f]+)$`);
+  const TARGET = new RegExp(`^collabhub-(?:${Object.keys(arten).join("|")}):([0-9a-f-]{8,64})\\/([0-9a-f]+)$`);
   const targetOf = (channel, id) => `collabhub-${o.kind}:${channel}/${id}`;
   ctx.panels.register({
-    id: o.kind, title: o.noun, inline: false, keepOpen: true,
+    id: o.panelId ?? o.kind, title: o.noun, inline: false, keepOpen: true,
     matches: (target) => typeof target === "string" && TARGET.test(target),
     component: ({ target }) => { const [, channel, id] = TARGET.exec(target); return h(HubView, { channel, id }); },
   });
